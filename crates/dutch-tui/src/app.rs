@@ -216,6 +216,12 @@ impl TuiApp {
             return vec![TuiAction::Quit];
         }
 
+        // Informational notices are transient: the next key press dismisses
+        // them so the usage/help/status lines do not linger in the transcript.
+        if self.notice.is_some() {
+            self.notice = None;
+        }
+
         if let Some(call_id) = self
             .approval
             .as_ref()
