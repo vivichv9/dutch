@@ -53,10 +53,12 @@ pub enum CoreError {
     },
 
     /// A tool call needs interactive approval.
-    #[error("tool call `{tool}` requires user approval")]
+    #[error("tool call `{tool}` ({call_id}) requires user approval")]
     ApprovalRequired {
         /// Tool name.
         tool: String,
+        /// Tool call identifier.
+        call_id: String,
     },
 
     /// The model returned an invalid response.

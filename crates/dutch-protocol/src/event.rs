@@ -43,6 +43,19 @@ pub enum AgentEvent {
         /// Tool output.
         output: Value,
     },
+    /// A tool call needs interactive approval.
+    ApprovalRequested {
+        /// Agent that requested the call.
+        agent_id: AgentId,
+        /// Call identifier.
+        call_id: CallId,
+        /// Tool name.
+        tool: String,
+        /// Tool arguments.
+        arguments: Value,
+        /// Warning shown to the user.
+        prompt_warning: String,
+    },
     /// The agent finished its turn.
     TurnCompleted {
         /// Agent that finished.

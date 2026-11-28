@@ -10,5 +10,13 @@ readme.workspace = true
 publish.workspace = true
 description = "Interactive terminal UI for the Dutch coding agent."
 
+[dependencies]
+crossterm = { workspace = true }
+dutch-protocol = { workspace = true }
+ratatui = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
 [lints]
 workspace = true
