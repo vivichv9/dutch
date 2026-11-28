@@ -1,6 +1,6 @@
 //! UI state model: status, transcript, approvals, diffs and actions.
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, MouseEvent};
 use dutch_protocol::{AgentEvent, AgentRuntimeKind, CallId, ExecutionMode};
 use serde_json::Value;
 
@@ -225,6 +225,8 @@ pub struct Completion {
 pub enum TuiEvent {
     /// A key press.
     Key(KeyEvent),
+    /// Terminal mouse input, including trackpad scroll gestures.
+    Mouse(MouseEvent),
     /// Pasted text.
     Paste(String),
     /// Event from the agent core.
@@ -235,6 +237,15 @@ pub enum TuiEvent {
     Approval(ApprovalRequest),
     /// Subagent tree update.
     Subagents(Vec<SubagentNode>),
+    /// Estimated token count of the active engine context.
+    ContextUsage(usize),
+    /// Manual compaction completed with estimated context sizes.
+    CompactionFinished {
+        /// Estimated tokens before compaction.
+        before: usize,
+        /// Estimated tokens after compaction.
+        after: usize,
+    },
     /// Informational notice.
     Notice(String),
     /// Inline diff update.

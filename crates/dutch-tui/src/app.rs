@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use dutch_protocol::{AgentEvent, AgentRuntimeKind, CallId, ExecutionMode};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -50,11 +50,12 @@ pub struct TuiApp {
     pub subagents: Vec<SubagentNode>,
     /// Informational notice.
     pub notice: Option<String>,
+    transcript_area: Rect,
     /// Scroll offset.
     pub scroll: u16,
     /// Whether the approval overlay shows the diff.
     pub show_diff: bool,
-    /// Last submitted prompt, used for approval retries.
+    /// Last submitted user prompt.
     pub last_submission: Option<String>,
     /// Quit flag.
     pub quit: bool,
@@ -80,6 +81,7 @@ impl TuiApp {
             diff: None,
             subagents: Vec::new(),
             notice: None,
+            transcript_area: Rect::default(),
             scroll: 0,
             show_diff: false,
             last_submission: None,
@@ -146,6 +148,20 @@ impl TuiApp {
     pub fn handle_event(&mut self, event: TuiEvent) -> Vec<TuiAction> {
         match event {
             TuiEvent::Key(key) => self.handle_key(key),
+            TuiEvent::Mouse(mouse) => {
+                if self.approval.is_none()
+                    && self
+                        .transcript_area
+                        .contains((mouse.column, mouse.row).into())
+                {
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => self.scroll = self.scroll.saturating_add(3),
+                        MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
+                        _ => {}
+                    }
+                }
+                Vec::new()
+            }
             TuiEvent::Paste(text) => {
                 self.input.push_str(&text);
                 self.refresh_completions();
@@ -163,6 +179,21 @@ impl TuiApp {
             }
             TuiEvent::Subagents(nodes) => {
                 self.subagents = nodes;
+                Vec::new()
+            }
+            TuiEvent::ContextUsage(tokens) => {
+                self.status.context_used_tokens = tokens;
+                Vec::new()
+            }
+            TuiEvent::CompactionFinished { before, after } => {
+                self.status.context_used_tokens = after;
+                self.notice = Some(if after < before {
+                    format!("context compacted: {before} → {after} estimated tokens")
+                } else {
+                    format!(
+                        "context unchanged ({after} estimated tokens): no older history could be shortened"
+                    )
+                });
                 Vec::new()
             }
             TuiEvent::Notice(text) => {
@@ -275,7 +306,7 @@ impl TuiApp {
                     approved: true,
                 }]
             }
-            KeyCode::Char('n' | 'N') => {
+            KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 self.approval = None;
                 self.show_diff = false;
                 vec![TuiAction::Approve {
@@ -285,11 +316,6 @@ impl TuiApp {
             }
             KeyCode::Char('d' | 'D') => {
                 self.show_diff = !self.show_diff;
-                Vec::new()
-            }
-            KeyCode::Esc => {
-                self.approval = None;
-                self.show_diff = false;
                 Vec::new()
             }
             _ => Vec::new(),
@@ -595,7 +621,8 @@ impl TuiApp {
         }
     }
 
-    fn render_transcript(&self, frame: &mut Frame, area: Rect) {
+    fn render_transcript(&mut self, frame: &mut Frame, area: Rect) {
+        self.transcript_area = area;
         let lines = self.transcript_lines();
         let inner_width = usize::from(area.width.saturating_sub(2));
         let inner_height = usize::from(area.height.saturating_sub(2));
@@ -604,6 +631,9 @@ impl TuiApp {
             .map(|line| wrapped_line_count(line, inner_width))
             .sum();
         let max_scroll = content_height.saturating_sub(inner_height);
+        self.scroll = self
+            .scroll
+            .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
         let top = max_scroll.saturating_sub(usize::from(self.scroll));
         frame.render_widget(
             Paragraph::new(lines)
@@ -631,13 +661,6 @@ impl TuiApp {
 
     fn transcript_lines(&self) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        if let Some(notice) = &self.notice {
-            lines.push(Line::styled(
-                format!("ℹ {notice}"),
-                Style::default().fg(Color::Yellow),
-            ));
-        }
-
         for entry in &self.transcript {
             match entry.kind {
                 LineKind::User => lines.push(Line::styled(
@@ -674,6 +697,13 @@ impl TuiApp {
         if !self.stream.is_empty() {
             lines.push(Line::styled(
                 self.stream.clone(),
+                Style::default().fg(Color::Yellow),
+            ));
+        }
+
+        if let Some(notice) = &self.notice {
+            lines.push(Line::styled(
+                format!("ℹ {notice}"),
                 Style::default().fg(Color::Yellow),
             ));
         }
@@ -799,12 +829,20 @@ impl TuiApp {
     }
 
     fn render_status(&self, frame: &mut Frame, area: Rect) {
+        let percent = self.status.context_percent();
+        let below_one = percent == 0
+            && self.status.context_used_tokens > 0
+            && self.status.context_window_tokens > 0;
+        let context = if below_one {
+            "<1".to_string()
+        } else {
+            percent.to_string()
+        };
         let status = format!(
-            " Runtime: {} │ Model: {} │ Mode: {} │ Context: {}% │ Memory: {} ",
+            " Runtime: {} │ Model: {} │ Mode: {} │ Context: {context}% │ Memory: {} ",
             self.status.runtime_label(),
             self.status.model,
             self.status.mode_label(),
-            self.status.context_percent(),
             self.status.memory.as_str(),
         );
         frame.render_widget(

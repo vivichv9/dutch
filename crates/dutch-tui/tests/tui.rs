@@ -636,3 +636,54 @@ fn transcript_follows_latest_output_and_scrolls_up() {
     let screen = render(&mut app, 40, 10);
     assert!(!screen.contains("latest output"));
 }
+
+#[test]
+fn manual_compaction_result_is_visible_after_a_long_transcript() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    for index in 0..30 {
+        app.push_line(LineKind::System, format!("entry {index}"));
+    }
+    for (after, message) in [(200, "context unchanged"), (100, "context compacted")] {
+        typed(&mut app, "/compact");
+        assert_eq!(app.handle_event(enter()), vec![TuiAction::Compact]);
+        app.handle_event(TuiEvent::Notice("compaction requested".into()));
+        app.handle_event(TuiEvent::CompactionFinished { before: 200, after });
+        let screen = render(&mut app, 100, 10);
+        assert!(screen.contains(message));
+        assert!(!screen.contains("compaction requested"));
+        assert_eq!(app.status.context_used_tokens, after);
+    }
+}
+
+#[test]
+fn status_tracks_current_context_including_small_prompts() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    for (tokens, label) in [(0, "0%"), (25, "<1%"), (12_000, "12%"), (2_000, "2%")] {
+        app.handle_event(TuiEvent::ContextUsage(tokens));
+        assert!(render(&mut app, 120, 10).contains(&format!("Context: {label}")));
+    }
+}
+
+#[test]
+fn wheel_scrolls_transcript_under_pointer_in_both_directions() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    for index in 0..25 {
+        app.push_line(LineKind::Tool, format!("entry {index}"));
+    }
+    let wheel = |kind, row| {
+        TuiEvent::Mouse(MouseEvent {
+            kind,
+            column: 2,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let latest = render(&mut app, 60, 15);
+    app.handle_event(wheel(MouseEventKind::ScrollUp, 14));
+    assert_eq!(render(&mut app, 60, 15), latest);
+    app.handle_event(wheel(MouseEventKind::ScrollUp, 2));
+    assert!(!render(&mut app, 60, 15).contains("entry 24"));
+    app.handle_event(wheel(MouseEventKind::ScrollDown, 2));
+    assert_eq!(render(&mut app, 60, 15), latest);
+}

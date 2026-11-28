@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, ExecutionMode};
+use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode};
 use dutch_tui::{
     SubagentNode, TuiAction, TuiApp, TuiEvent, TuiTerminal, install_panic_hook, poll_event,
 };
@@ -31,7 +31,8 @@ enum WorkerCommand {
 
 struct InteractiveSession {
     runtime: Arc<AgentRuntime>,
-    events_tx: mpsc::UnboundedSender<AgentEvent>,
+    events_rx: mpsc::UnboundedReceiver<TuiEvent>,
+    approval_tx: mpsc::UnboundedSender<(CallId, bool)>,
     command_tx: mpsc::UnboundedSender<WorkerCommand>,
     worker: JoinHandle<()>,
     mode: ExecutionMode,
@@ -39,16 +40,15 @@ struct InteractiveSession {
 }
 
 impl InteractiveSession {
-    fn new(
-        runtime: Arc<AgentRuntime>,
-        mode: ExecutionMode,
-        model: String,
-        events_tx: mpsc::UnboundedSender<AgentEvent>,
-    ) -> Result<Self> {
-        let (command_tx, worker) = spawn_worker(&runtime, mode, &model, events_tx.clone())?;
+    fn new(runtime: Arc<AgentRuntime>, mode: ExecutionMode, model: String) -> Result<Self> {
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let (mut engine, engine_events) = runtime.engine(AgentId::new(), mode, &model)?;
+        let approval_tx = engine.enable_approvals();
+        let (command_tx, worker) = spawn_worker(engine, engine_events, events_tx);
         Ok(Self {
             runtime,
-            events_tx,
+            events_rx,
+            approval_tx,
             command_tx,
             worker,
             mode,
@@ -57,15 +57,9 @@ impl InteractiveSession {
     }
 
     fn rebuild(&mut self) -> Result<()> {
-        let (command_tx, worker) = spawn_worker(
-            &self.runtime,
-            self.mode,
-            &self.model,
-            self.events_tx.clone(),
-        )?;
+        let session = Self::new(self.runtime.clone(), self.mode, self.model.clone())?;
         self.worker.abort();
-        self.command_tx = command_tx;
-        self.worker = worker;
+        *self = session;
         Ok(())
     }
 
@@ -73,8 +67,8 @@ impl InteractiveSession {
         let _ = self.command_tx.send(WorkerCommand::Prompt(prompt));
     }
 
-    fn compact(&self) {
-        let _ = self.command_tx.send(WorkerCommand::Compact);
+    fn compact(&self) -> bool {
+        self.command_tx.send(WorkerCommand::Compact).is_ok()
     }
 }
 
@@ -93,11 +87,19 @@ pub async fn run_interactive(context: RuntimeContext, options: InteractiveOption
     app.set_available_models(runtime.model_options());
     let mut terminal = TuiTerminal::new()?;
 
-    let (events_tx, mut events_rx) = mpsc::unbounded_channel::<AgentEvent>();
-    let mut session = InteractiveSession::new(runtime, options.mode, model, events_tx)?;
+    let mut session = InteractiveSession::new(runtime, options.mode, model)?;
 
     let mut outcome = Ok(());
     loop {
+        while let Ok(event) = session.events_rx.try_recv() {
+            if matches!(event, TuiEvent::Core(AgentEvent::TurnCompleted { .. })) {
+                for node in &mut app.subagents {
+                    node.status = "done".to_string();
+                }
+            }
+            app.handle_event(event);
+        }
+
         if let Err(error) = terminal.draw(&mut app) {
             outcome = Err(error.into());
             break;
@@ -119,15 +121,6 @@ pub async fn run_interactive(context: RuntimeContext, options: InteractiveOption
                 outcome = Err(error.into());
                 break;
             }
-        }
-
-        while let Ok(event) = events_rx.try_recv() {
-            if matches!(event, AgentEvent::TurnCompleted { .. }) {
-                for node in &mut app.subagents {
-                    node.status = "done".to_string();
-                }
-            }
-            app.handle_event(TuiEvent::Core(event));
         }
     }
 
@@ -159,24 +152,21 @@ fn process_actions(
                 }
                 session.submit(text);
             }
-            TuiAction::Approve { approved, .. } => {
-                if approved && let Some(prompt) = app.last_submission.clone() {
-                    session.mode = ExecutionMode::Auto;
-                    session.rebuild()?;
-                    session.submit(prompt);
-                    app.handle_event(TuiEvent::Status(
-                        session.runtime.status(&session.model, session.mode),
-                    ));
-                    app.handle_event(TuiEvent::Notice(
-                        "approved: retrying in Auto mode".to_string(),
-                    ));
-                } else if !approved {
-                    app.handle_event(TuiEvent::Notice("tool call denied".to_string()));
+            TuiAction::Approve { call_id, approved } => {
+                if session.approval_tx.send((call_id, approved)).is_err() {
+                    app.handle_event(TuiEvent::Core(AgentEvent::Error {
+                        agent_id: None,
+                        message: "approval failed: session worker is unavailable".into(),
+                    }));
                 }
             }
             TuiAction::Compact => {
-                session.compact();
-                app.handle_event(TuiEvent::Notice("compaction requested".to_string()));
+                let notice = if session.compact() {
+                    "compaction requested"
+                } else {
+                    "compaction failed: session worker is unavailable"
+                };
+                app.handle_event(TuiEvent::Notice(notice.to_string()));
             }
             TuiAction::SetMode(mode) => {
                 session.mode = mode;
@@ -231,16 +221,15 @@ fn show_notice(runtime: &AgentRuntime, model: &str, action: &TuiAction) -> Optio
 }
 
 fn spawn_worker(
-    runtime: &Arc<AgentRuntime>,
-    mode: ExecutionMode,
-    model: &str,
-    events_tx: mpsc::UnboundedSender<AgentEvent>,
-) -> Result<(mpsc::UnboundedSender<WorkerCommand>, JoinHandle<()>)> {
-    let (mut engine, mut engine_events) = runtime.engine(AgentId::new(), mode, model)?;
+    mut engine: dutch_core::TurnEngine,
+    mut engine_events: mpsc::UnboundedReceiver<AgentEvent>,
+    events_tx: mpsc::UnboundedSender<TuiEvent>,
+) -> (mpsc::UnboundedSender<WorkerCommand>, JoinHandle<()>) {
+    let _ = events_tx.send(TuiEvent::ContextUsage(engine.context_tokens()));
     let forward_tx = events_tx.clone();
     tokio::spawn(async move {
         while let Some(event) = engine_events.recv().await {
-            if forward_tx.send(event).is_err() {
+            if forward_tx.send(TuiEvent::Core(event)).is_err() {
                 break;
             }
         }
@@ -250,16 +239,31 @@ fn spawn_worker(
     let handle = tokio::spawn(async move {
         while let Some(command) = command_rx.recv().await {
             let result = match command {
-                WorkerCommand::Prompt(prompt) => engine.run(prompt).await.map(|_| ()),
-                WorkerCommand::Compact => engine.compact_history().await,
+                WorkerCommand::Prompt(prompt) => {
+                    let result = engine.run(prompt).await;
+                    let _ = events_tx.send(TuiEvent::ContextUsage(engine.context_tokens()));
+                    result.map(|_| ())
+                }
+                WorkerCommand::Compact => {
+                    let before = engine.context_tokens();
+                    let event = match engine.compact_history().await {
+                        Ok(()) => TuiEvent::CompactionFinished {
+                            before,
+                            after: engine.context_tokens(),
+                        },
+                        Err(error) => TuiEvent::Notice(format!("compaction failed: {error}")),
+                    };
+                    let _ = events_tx.send(event);
+                    Ok(())
+                }
             };
             if let Err(error) = result {
-                let _ = events_tx.send(AgentEvent::Error {
+                let _ = events_tx.send(TuiEvent::Core(AgentEvent::Error {
                     agent_id: Some(engine.agent_id()),
                     message: error.to_string(),
-                });
+                }));
             }
         }
     });
-    Ok((command_tx, handle))
+    (command_tx, handle)
 }

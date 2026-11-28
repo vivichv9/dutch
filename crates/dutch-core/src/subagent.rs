@@ -21,7 +21,7 @@ pub struct SubagentLimits {
     /// Maximum model turns per subagent.
     pub max_turns: usize,
     /// Token budget per subagent.
-    pub token_budget: usize,
+    pub token_budget: Option<usize>,
 }
 
 impl Default for SubagentLimits {

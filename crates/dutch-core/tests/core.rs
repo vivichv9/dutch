@@ -15,7 +15,7 @@ use dutch_gateway::{ChatMessage, ChatRequest, ChatStream, ChatStreamEvent, Gatew
 use dutch_memory::ContextCompactor;
 use dutch_policy::{HookPipeline, ToolDescriptor, ToolKind};
 use dutch_prompt_guard::PassThroughGuard;
-use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, ExecutionMode, SessionId};
+use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode, SessionId};
 use dutch_sandbox::{MacOsSeatbeltSandbox, SandboxProfile};
 use dutch_tools::{
     DispatcherConfig, Tool, ToolContext, ToolDispatcher, ToolError, ToolOutput, ToolRegistry,
@@ -98,14 +98,14 @@ impl ChatGateway for RecordingGateway {
     }
 }
 
-struct EchoTool;
+struct EchoTool(ToolKind);
 
 #[async_trait]
 impl Tool for EchoTool {
     fn descriptor(&self) -> ToolDescriptor {
         ToolDescriptor {
             name: "echo".to_string(),
-            kind: ToolKind::Read,
+            kind: self.0,
             description: "Echo arguments".to_string(),
             parameters: json!({ "type": "object" }),
         }
@@ -135,19 +135,28 @@ fn engine_config(mode: ExecutionMode) -> TurnEngineConfig {
         skill_index: "- rust-workspace".to_string(),
         context_window_tokens: 100_000,
         max_turns: 8,
-        token_budget: 100_000,
+        token_budget: dutch_config::DEFAULT_TOKEN_BUDGET,
     }
 }
 
 fn dispatcher(temp: &TempDir, workspace: &Path) -> Arc<ToolDispatcher> {
+    dispatcher_for(temp, workspace, ExecutionMode::Auto, ToolKind::Read)
+}
+
+fn dispatcher_for(
+    temp: &TempDir,
+    workspace: &Path,
+    mode: ExecutionMode,
+    kind: ToolKind,
+) -> Arc<ToolDispatcher> {
     let mut registry = ToolRegistry::new();
     registry
-        .register(Arc::new(EchoTool))
+        .register(Arc::new(EchoTool(kind)))
         .expect("register echo");
     let config = DispatcherConfig {
         session_id: SessionId::new(),
         runtime: AgentRuntimeKind::Single,
-        mode: ExecutionMode::Auto,
+        mode,
         workspace_root: workspace.to_path_buf(),
         sandbox_profile: SandboxProfile::Unrestricted,
         sandbox: Arc::new(MacOsSeatbeltSandbox::with_home_dir(temp.path())),
@@ -610,4 +619,126 @@ async fn pool_allows_narrower_mode() {
         .await
         .expect("narrower mode is allowed");
     assert_eq!(result.output, "ok");
+}
+
+#[tokio::test]
+async fn cumulative_token_limit_applies_only_when_configured() {
+    let temp = TempDir::new().expect("temp dir");
+    let tools = dispatcher(&temp, &workspace(&temp));
+    for budget in [None, Some(200_000)] {
+        let response = vec![ChatStreamEvent::Finished {
+            finish_reason: Some("stop".into()),
+            usage: Some(Usage {
+                prompt_tokens: 199_999,
+                completion_tokens: 1,
+                total_tokens: 200_000,
+            }),
+        }];
+        let gateway = FakeGateway::new(vec![response.clone(), response]);
+        let mut config = engine_config(ExecutionMode::Auto);
+        config.token_budget = budget;
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let mut engine = TurnEngine::new(
+            config,
+            Arc::new(gateway),
+            tools.clone(),
+            sender,
+            CancellationToken::new(),
+        );
+        assert_eq!(
+            engine.run("first").await.expect("at limit").tokens_used,
+            200_000
+        );
+        let second = engine.run("second").await;
+        if budget.is_some() {
+            assert!(matches!(
+                second,
+                Err(CoreError::TokenBudgetExceeded {
+                    token_budget: 200_000
+                })
+            ));
+        } else {
+            assert_eq!(second.expect("unlimited").tokens_used, 400_000);
+        }
+    }
+}
+
+#[tokio::test]
+async fn interactive_approval_resumes_only_the_selected_call() {
+    let temp = TempDir::new().expect("temp dir");
+    let calls = (0..2)
+        .map(|index| ChatStreamEvent::ToolCallDelta {
+            index,
+            id: Some(format!("call-{index}")),
+            name: Some("echo".into()),
+            arguments: Some(json!({ "index": index }).to_string()),
+        })
+        .collect();
+    let gateway = Arc::new(FakeGateway::new(vec![calls, vec![]]));
+    let (sender, mut events) = mpsc::unbounded_channel();
+    let mut engine = TurnEngine::new(
+        engine_config(ExecutionMode::Normal),
+        gateway.clone(),
+        dispatcher_for(
+            &temp,
+            &workspace(&temp),
+            ExecutionMode::Normal,
+            ToolKind::Execute,
+        ),
+        sender,
+        CancellationToken::new(),
+    );
+    let decisions = engine.enable_approvals();
+    let turn = tokio::spawn(async move { engine.run("run twice").await });
+    for (index, approved) in [true, false].into_iter().enumerate() {
+        let (id, args) = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AgentEvent::ApprovalRequested {
+                    call_id, arguments, ..
+                } = events.recv().await.expect("open event stream")
+                {
+                    break (call_id, arguments);
+                }
+            }
+        })
+        .await
+        .expect("approval prompt");
+        assert_eq!(args, json!({ "index": index }));
+        assert_eq!(gateway.request_count(), 1);
+        decisions
+            .send((CallId::new(), !approved))
+            .expect("unrelated decision");
+        decisions.send((id, approved)).expect("matching decision");
+    }
+    tokio::time::timeout(Duration::from_secs(5), turn)
+        .await
+        .expect("turn resumed")
+        .expect("task")
+        .expect("turn");
+    let requests = gateway.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 2);
+    let results: Vec<_> = requests[1]
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            ChatMessage::Tool {
+                tool_call_id,
+                content,
+            } => Some((
+                tool_call_id.as_str(),
+                serde_json::from_str::<Value>(content).expect("tool result"),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            ("call-0", json!({"index": 0})),
+            (
+                "call-1",
+                json!({"error":"user denied tool call","rule_id":"user_approval"})
+            )
+        ]
+    );
 }

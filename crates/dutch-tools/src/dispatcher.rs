@@ -27,6 +27,18 @@ pub struct ToolCallRequest {
     pub agent_id: Option<AgentId>,
 }
 
+/// Obtains a decision for one tool call with its effective arguments.
+#[async_trait::async_trait]
+pub trait ToolApproval: Send + Sync {
+    /// Waits for an explicit decision before side effects.
+    async fn approve(
+        &mut self,
+        request: &ToolCallRequest,
+        arguments: &Value,
+        warning: String,
+    ) -> bool;
+}
+
 /// Result of dispatching a tool call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DispatchOutcome {
@@ -115,6 +127,19 @@ impl ToolDispatcher {
     /// Returns a structured error when the tool is unknown, policy/hooks/guard
     /// reject the call, execution fails, or audit logging fails.
     pub async fn dispatch(&self, request: ToolCallRequest) -> Result<DispatchOutcome, ToolError> {
+        self.dispatch_with_approval(request, None).await
+    }
+
+    /// Dispatches a call, optionally waiting for an interactive approval.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the same tool, hook and audit errors as `dispatch`.
+    pub async fn dispatch_with_approval(
+        &self,
+        request: ToolCallRequest,
+        approval: Option<&mut dyn ToolApproval>,
+    ) -> Result<DispatchOutcome, ToolError> {
         let start = Instant::now();
         let Some(tool) = self.registry.get(&request.tool_name) else {
             self.log_audit(
@@ -130,9 +155,13 @@ impl ToolDispatcher {
 
         let source = tool.source();
         let descriptor = tool.descriptor();
-        if let Some(outcome) = self.check_policy(&request, &descriptor, source, start)? {
-            return Ok(outcome);
-        }
+        let mut warning = match self.check_policy(&request, &descriptor, source, start)? {
+            Some(DispatchOutcome::NeedsApproval { prompt_warning }) if approval.is_some() => {
+                Some(prompt_warning)
+            }
+            Some(outcome) => return Ok(outcome),
+            None => None,
+        };
 
         let mut hook_context = HookContext {
             tool_name: request.tool_name.clone(),
@@ -165,13 +194,29 @@ impl ToolDispatcher {
                     "Ask",
                     "needs_approval",
                 )?;
-                return Ok(DispatchOutcome::NeedsApproval { prompt_warning });
+                warning = Some(match warning {
+                    Some(policy) => format!("{policy} {prompt_warning}"),
+                    None => prompt_warning,
+                });
+                request.arguments.clone()
             }
             HookVerdict::MutateArgs {
                 updated_arguments, ..
             } => updated_arguments,
             HookVerdict::Allow => request.arguments.clone(),
         };
+        if let Some(prompt_warning) = warning {
+            let Some(handler) = approval else {
+                return Ok(DispatchOutcome::NeedsApproval { prompt_warning });
+            };
+            if !handler.approve(&request, &arguments, prompt_warning).await {
+                self.log_audit(&request, &arguments, source, start, "Deny", "denied")?;
+                return Ok(DispatchOutcome::Denied {
+                    reason: "user denied tool call".into(),
+                    rule_id: "user_approval".into(),
+                });
+            }
+        }
         hook_context.arguments = arguments.clone();
 
         let context = ToolContext {
