@@ -27,6 +27,7 @@ pub struct InteractiveOptions {
 enum WorkerCommand {
     Prompt(String),
     Compact,
+    Usage,
     SetModel(String),
     SetMode(ExecutionMode),
 }
@@ -151,6 +152,13 @@ fn process_actions(
                     }));
                 }
             }
+            TuiAction::ShowUsage => {
+                if session.command_tx.send(WorkerCommand::Usage).is_err() {
+                    app.handle_event(TuiEvent::Notice(
+                        "usage unavailable: session worker is offline".into(),
+                    ));
+                }
+            }
             TuiAction::Compact => {
                 let notice = if session.compact() {
                     "compaction requested"
@@ -265,6 +273,23 @@ fn spawn_worker(
                     }
                     let _ = events_tx.send(TuiEvent::ContextUsage(engine.context_tokens()));
                     result.map(|_| ())
+                }
+                WorkerCommand::Usage => {
+                    let usage = engine.usage();
+                    let budget = usage
+                        .budget
+                        .map_or_else(|| "unlimited".to_owned(), |limit| limit.to_string());
+                    let notice = format!(
+                        "Context ~{}/{} tokens · Reported tokens {} (budget {}) · Model calls {} · Tool calls {}",
+                        usage.context_tokens,
+                        usage.window_tokens,
+                        usage.reported_tokens,
+                        budget,
+                        usage.model_calls,
+                        usage.tool_calls
+                    );
+                    let _ = events_tx.send(TuiEvent::Notice(notice));
+                    Ok(())
                 }
                 WorkerCommand::Compact => {
                     let before = engine.context_tokens();

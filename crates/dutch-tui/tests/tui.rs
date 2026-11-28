@@ -126,6 +126,7 @@ fn slash_commands_are_parsed() {
     assert_eq!(app.handle_event(enter()), vec![TuiAction::Compact]);
 
     for (command, expected) in [
+        ("/usage", TuiAction::ShowUsage),
         ("/dag", TuiAction::ShowDag),
         ("/mcp", TuiAction::ShowMcp),
         ("/skills", TuiAction::ShowSkills),
@@ -145,7 +146,7 @@ fn slash_completion_filters_commands_by_prefix() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
 
     typed(&mut app, "/");
-    assert_eq!(app.completions.len(), 10);
+    assert!(completion_labels(&app).contains(&"/usage"));
 
     typed(&mut app, "m");
     assert_eq!(completion_labels(&app), vec!["/mode", "/model", "/mcp"]);

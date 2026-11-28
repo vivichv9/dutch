@@ -792,6 +792,13 @@ async fn switching_model_and_mode_preserves_conversation_and_budget() {
     ));
     let result = engine.run("Continue.").await.expect("second turn");
     assert_eq!(result.tokens_used, 12);
+    let usage = engine.usage();
+    assert_eq!(usage.reported_tokens, 12);
+    assert_eq!(usage.budget, Some(12));
+    assert_eq!(usage.context_tokens, engine.context_tokens());
+    assert_eq!(usage.window_tokens, 50_000);
+    assert_eq!(usage.model_calls, 3);
+    assert_eq!(usage.tool_calls, 1);
     {
         let requests = gateway.requests.lock().expect("requests");
         assert_eq!(requests[1].model, "other");

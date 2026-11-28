@@ -60,6 +60,12 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         args_hint: "<catalog-model-id>",
     },
     SlashCommand {
+        name: "/usage",
+        aliases: &[],
+        description: "show context size and session usage",
+        args_hint: "",
+    },
+    SlashCommand {
         name: "/compact",
         aliases: &[],
         description: "compact conversation context",

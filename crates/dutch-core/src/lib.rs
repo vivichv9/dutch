@@ -8,7 +8,7 @@ mod gateway;
 mod subagent;
 mod token;
 
-pub use engine::{TurnEngine, TurnEngineConfig, TurnOutcome};
+pub use engine::{SessionUsage, TurnEngine, TurnEngineConfig, TurnOutcome};
 pub use error::CoreError;
 pub use gateway::ChatGateway;
 pub use subagent::{

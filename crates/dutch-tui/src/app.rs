@@ -477,6 +477,7 @@ impl TuiApp {
                     Vec::new()
                 }
             }
+            "/usage" => vec![TuiAction::ShowUsage],
             "/compact" => vec![TuiAction::Compact],
             "/dag" => vec![TuiAction::ShowDag],
             "/mcp" => vec![TuiAction::ShowMcp],

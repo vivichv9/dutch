@@ -72,6 +72,23 @@ impl TurnEngineConfig {
     }
 }
 
+/// Current context and cumulative counters for this conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionUsage {
+    /// Estimated size of the retained messages and protected prefix.
+    pub context_tokens: usize,
+    /// Selected model's context window.
+    pub window_tokens: usize,
+    /// Total tokens reported by the chat gateway.
+    pub reported_tokens: u64,
+    /// Configured cumulative token limit, if any.
+    pub budget: Option<usize>,
+    /// Chat requests attempted.
+    pub model_calls: usize,
+    /// Tool calls handled by the dispatcher.
+    pub tool_calls: usize,
+}
+
 /// Result of one user turn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnOutcome {
@@ -239,6 +256,19 @@ impl TurnEngine {
     #[must_use]
     pub fn context_tokens(&self) -> usize {
         estimate_messages_tokens(&self.protected_prefix) + estimate_messages_tokens(&self.history)
+    }
+
+    /// Takes a local snapshot for the interactive usage report.
+    #[must_use]
+    pub fn usage(&self) -> SessionUsage {
+        SessionUsage {
+            context_tokens: self.context_tokens(),
+            window_tokens: self.config.context_window_tokens,
+            reported_tokens: self.tokens_used,
+            budget: self.config.token_budget,
+            model_calls: self.model_calls,
+            tool_calls: self.tool_calls,
+        }
     }
 
     /// Forces a manual context compaction.
