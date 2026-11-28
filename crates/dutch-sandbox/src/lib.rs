@@ -1,14 +1,16 @@
-//! Cross-platform sandbox backend trait and macOS Seatbelt implementation.
+//! Cross-platform sandbox abstraction with a macOS Seatbelt backend.
 //!
-//! Milestone M0 placeholder: the public API is introduced in the corresponding
-//! implementation milestone of TZ-0001.
+//! The MVP implements Apple Seatbelt through `/usr/bin/sandbox-exec`. Linux and
+//! Windows backends are Post-MVP and return [`SandboxError::UnsupportedPlatform`].
 
 #![cfg_attr(test, allow(clippy::todo))]
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke_test() {
-        // Ensures the crate compiles and the test harness is wired up.
-    }
-}
+mod backend;
+mod error;
+mod macos;
+mod profile;
+
+pub use backend::{SandboxBackend, SandboxedCommand};
+pub use error::SandboxError;
+pub use macos::MacOsSeatbeltSandbox;
+pub use profile::SandboxProfile;

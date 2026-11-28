@@ -318,12 +318,32 @@ pub struct HookRule {
     pub rule_id: String,
     /// Tool name or glob pattern.
     pub matcher: String,
+    /// How `matcher` is interpreted.
+    #[serde(default)]
+    pub matcher_kind: MatcherKind,
     /// Decision applied by the rule.
     pub decision: HookDecision,
     /// Optional human-readable reason.
     pub reason: Option<String>,
     /// Optional script timeout in milliseconds.
     pub timeout_ms: Option<u64>,
+    /// Optional external script command.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Arguments for the external script.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// How a hook matcher is interpreted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatcherKind {
+    /// Glob pattern matched against the tool name.
+    #[default]
+    Glob,
+    /// Regular expression matched against the tool name.
+    Regex,
 }
 
 /// Decision returned by a hook.

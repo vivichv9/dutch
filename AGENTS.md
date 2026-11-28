@@ -139,6 +139,37 @@ dutch-cli       <- единственный bin, связывает осталь
 - Для интеграционных тестов используется `MockGatewayServer` на `wiremock`
   (`crates/dutch-gateway/tests/common/mod.rs`); тесты не ходят в интернет.
 
+### 5.3 Контракты M3
+
+- `dutch-policy`:
+  - `PermissionPolicy::new(mode)` реализует матрицу режимов: `Normal`
+    разрешает `Read` и требует approval для `Write`/`Execute`, `Plan` жёстко
+    запрещает `Write`/`Execute`, `Auto` и `SkipPermission` разрешают всё;
+  - `HookPipeline` применяет декларативные правила (glob/regex matchers) и
+    внешние команды с JSON stdin/stdout; timeout, некорректный вывод и
+    ненулевой exit code дают `HookVerdict::Deny` (fail-closed), первый `Deny`
+    останавливает конвейер, `MutateArgs` цепочкой подменяет аргументы.
+- `dutch-sandbox`:
+  - `SandboxBackend::wrap_command()` возвращает `SandboxedCommand`,
+    `check_write_path()` проверяет путь до записи;
+  - `MacOsSeatbeltSandbox` генерирует `.sb`-профиль для
+    `/usr/bin/sandbox-exec`; `WorkspaceWrite` канонизирует workspace и home и
+    запрещает `.git/hooks`, `~/.ssh`, `~/.config/dutch` и сеть; `ReadOnly`
+    запрещает все записи; `Unrestricted` не оборачивает команду; non-macOS
+    возвращает `SandboxError::UnsupportedPlatform`.
+- `dutch-tools`:
+  - `ToolRegistry::builtin()` регистрирует `read_file`, `list_dir`,
+    `grep_search`, `apply_patch`, `shell_exec`, `load_skill`;
+  - `ToolDispatcher::dispatch()` выполняет policy → PreToolUse → инструмент →
+    prompt guard → PostToolUse → audit; `apply_patch` проверяет canonical
+    path и отклоняет path traversal/symlink escape, `shell_exec` работает в
+    `sandbox-exec` с process group и лимитами stdout/stderr.
+- `dutch-prompt-guard`: `PromptGuardMiddleware` и `PassThroughGuard`, всегда
+  возвращающая `GuardVerdict::Pass`.
+- `dutch-audit`: потокобезопасный append-only `AuditLogger` (JSONL,
+  `Mutex<File>`) и `RedactionFilter`; метки времени формируются в
+  `clock.rs` без внешних зависимостей (вместо unmaintained `chrono`).
+
 ## 6. Тесты
 
 - Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:

@@ -1,14 +1,14 @@
-//! Permission modes and `PreToolUse`/`PostToolUse` hook pipeline for Dutch.
+//! Permission matrix and PreToolUse/PostToolUse hook pipeline for Dutch.
 //!
-//! Milestone M0 placeholder: the public API is introduced in the corresponding
-//! implementation milestone of TZ-0001.
+//! The policy crate is intentionally independent of the tools themselves: it
+//! only needs a tool descriptor (name, read/write/exec kind) and a hook context.
 
 #![cfg_attr(test, allow(clippy::todo))]
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke_test() {
-        // Ensures the crate compiles and the test harness is wired up.
-    }
-}
+mod error;
+mod hooks;
+mod policy;
+
+pub use error::PolicyError;
+pub use hooks::{CompiledHook, HookAction, HookContext, HookPipeline, HookVerdict, Matcher};
+pub use policy::{PermissionDecision, PermissionPolicy, ToolDescriptor, ToolKind};
