@@ -1,0 +1,137 @@
+# AGENTS.md — инструкции для кодинговых агентов
+
+Этот файл обязателен к прочтению любому агенту (включая самого Dutch), который
+работает с репозиторием. Он фиксирует протокол работы, границы MVP и
+инварианты безопасности.
+
+## 1. Источники правды
+
+1. [`docs/TZ-0001.md`](docs/TZ-0001.md) — исполняемая спецификация: задачи вех,
+   контракты модулей, критерии приёмки и обязательные тесты.
+2. [`docs/RFC-0001.md`](docs/RFC-0001.md) — архитектурная спецификация
+   (после заполнения текстом RFC).
+3. [`README.md`](README.md) — сборка, установка и команды проверок.
+4. Этот файл — рабочие правила для агентов.
+
+При расхождении приоритет такой: **TZ-0001 → RFC-0001 → README.md → AGENTS.md**.
+Если требование TZ неоднозначно, зафиксируйте допущение в описании MR и добавьте
+тест, закрепляющий выбранное поведение.
+
+## 2. Протокол вех
+
+- Реализация строго последовательная: **M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7**.
+  Переход к следующей вехе запрещён до полного прохождения проверок текущей.
+- **1 веха = 1 ветка = 1 Merge Request.** Ветка: `feat/m0-infrastructure`,
+  `feat/m1-protocol-config-skills`, `feat/m2-llm-gateway`, `feat/m3-tools-policy`,
+  `feat/m4-mcp-hub`, `feat/m5-context-memory`, `feat/m6-core-orchestrator`,
+  `feat/m7-tui-cli`.
+- Перед завершением каждой вехи обязательны все четыре команды:
+
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+  cargo deny check
+  cargo nextest run --workspace --locked
+  ```
+
+- Если `cargo-deny` или `cargo-nextest` не установлены, установите их (см.
+  README.md). Нельзя заменять проверки на `cargo test` молча: `nextest` —
+  основной раннер.
+- Не оставляйте в рабочей ветке частично реализованных задач следующей вехи.
+
+## 3. Правила production-кода
+
+- **Запрещены** `todo!()`, `unwrap()`, `expect()` и `panic!()` вне `#[cfg(test)]`.
+  Workspace-линты (`unwrap_used`, `expect_used`, `panic`, `todo`) делают это
+  ошибкой компиляции.
+- **Запрещён** `unsafe` (`unsafe_code = "deny"`).
+- **Запрещены телеметрийные крейты**: `sentry*`, `opentelemetry*`,
+  `posthog*`, `segment*`, `bugsnag`, `rollbar`, `datadog`, `ddtrace`,
+  `amplitude`, `mixpanel`, `heap`, `hotsh`, `analytics` и аналоги. Полный
+  бан-лист — в [`deny.toml`](deny.toml).
+- Все сетевые интеграции (LLM Gateway, MCP, Qdrant) покрываются
+  **детерминированными локальными mock-серверами**. Тесты не ходят в интернет.
+- Ошибки типизируются через `thiserror` (библиотеки) или `anyhow` (бинарник).
+  Любой сбой безопасности обрабатывается **fail-closed**.
+- Не логируйте секреты. `dutch-audit` обязан маскировать API-ключи,
+  `Bearer`-токены и заголовки из `redact_headers` строкой `[REDACTED]`.
+- Внешние зависимости добавляйте только при необходимости и только с версией в
+  `[workspace.dependencies]`. Запрещены `git`-зависимости и неизвестные реестры.
+
+## 4. Инварианты безопасности (проверяются тестами)
+
+1. Локальный `.dutch/config.toml` **не может** переопределить:
+   `execution_mode = "skip_permission"`, `gateway.base_url`, авторизационные
+   `gateway.headers` и глобальные deny-хуки.
+2. В каталоге с `ProjectTrustState::Untrusted` не загружаются локальные скиллы,
+   локальные MCP-серверы и локальные хуки.
+3. `apply_patch` проверяет canonical path и отклоняет path traversal и symlink
+   escape за пределы корня проекта.
+4. `PreToolUse`-хук с превышенным `timeout_ms` возвращает `Deny` (fail-closed).
+5. `shell_exec` исполняется внутри `MacOsSeatbeltSandbox`; запись в `~/.ssh`,
+   `~/.config/dutch`, `.git/hooks` и за пределы workspace запрещена.
+6. Отмена корневого `CancellationToken` завершает субагентов за < 500 мс.
+7. Субагент не может поднять права выше родительских (`permission_cap`).
+8. `PromptGuardMiddleware` в MVP — `PassThroughGuard`, но вызов middleware уже
+   встроен в `ToolDispatcher`.
+
+## 5. Граф зависимостей крейтов
+
+| Крейт | Назначение |
+| :--- | :--- |
+| `dutch-protocol` | SQ/EQ-типы, JSON-RPC 2.0 DTO, идентификаторы. **0 I/O-зависимостей.** |
+| `dutch-config` | Global/Local TOML merge, Project Trust, runtime config. |
+| `dutch-skills` | Иерархия `AGENTS.md`, `SKILL.md`, progressive disclosure. |
+| `dutch-gateway` | LLM Gateway, `ModelCatalog`, `HeaderResolver`. |
+| `dutch-prompt-guard` | `PromptGuardMiddleware` + `PassThroughGuard`. |
+| `dutch-audit` | Append-only JSONL аудит, `RedactionFilter`. |
+| `dutch-policy` | 4 режима разрешений, PreToolUse/PostToolUse-хуки. |
+| `dutch-sandbox` | `SandboxBackend` + `MacOsSeatbeltSandbox`. |
+| `dutch-mcp` | MCP stdio / Streamable HTTP / SSE, Trusted Registry. |
+| `dutch-tools` | `ToolRegistry`, `ToolDispatcher`, встроенные инструменты. |
+| `dutch-memory` | `ContextCompactor` (всегда) + `VectorMemoryPort` (опционально). |
+| `dutch-core` | `TurnEngine`, `SubagentPool`, Budget/Cancel. |
+| `dutch-orchestrator` | `TaskDag`, write-scope barrier, `ModelRouter`. |
+| `dutch-tui` | TUI на ratatui + crossterm поверх SQ/EQ. |
+| `dutch-cli` | Единственный бинарный крейт: clap, TUI bootstrap, `exec`. |
+
+Правила графа:
+
+```text
+dutch-protocol  <- не зависит ни от одного внутреннего крейта
+dutch-cli       <- единственный bin, связывает остальные модули
+внутренний граф <- строго ациклический
+```
+
+## 6. Тесты
+
+- Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:
+  `cargo test --workspace --doc`.
+- Тесты детерминированы: временные каталоги через `tempfile`, фиксированные
+  таймауты, никакого сетевого доступа.
+- Для каждой вехи обязательны негативные security-тесты из критериев приёмки
+  (примеры — в M1.2, M3.2, M4.2, M6.2).
+- Имена тестов: `<module>_<scenario>_<expected>` на английском.
+- Тест не должен зависеть от `$HOME`, локали, порядка чтения каталогов и
+  системного времени.
+
+## 7. Коммиты и Merge Request
+
+- Conventional Commits: `feat(m1): ...`, `fix(m3): ...`, `docs: ...`, `ci: ...`,
+  `test(m6): ...`.
+- Один коммит — одна логическая задача; в конце вехи — коммит с полным
+  набором проверок.
+- Описание MR: закрытые пункты TZ (например, `M1.1–M1.4`), список тестов,
+  результат всех четырёх проверок, скриншоты TUI (для M7).
+- Не коммитить `target/`, `.cargo-home/`, `.rustup/`, секреты и локальный
+  runtime-state. `Cargo.lock` обязан быть закоммичен.
+
+## 8. Определение готовности вехи
+
+Веха считается завершённой только если:
+
+1. Выполнены все задачи пункта `Mx.1` из TZ-0001.
+2. Все критерии пункта `Mx.2` покрыты тестами.
+3. Все четыре команды проверок зелёные.
+4. Обновлены `README.md` и этот файл, если изменились структура, команды или
+   инварианты.

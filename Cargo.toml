@@ -1,0 +1,111 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dutch-protocol",
+    "crates/dutch-config",
+    "crates/dutch-skills",
+    "crates/dutch-gateway",
+    "crates/dutch-prompt-guard",
+    "crates/dutch-audit",
+    "crates/dutch-policy",
+    "crates/dutch-sandbox",
+    "crates/dutch-mcp",
+    "crates/dutch-tools",
+    "crates/dutch-memory",
+    "crates/dutch-core",
+    "crates/dutch-orchestrator",
+    "crates/dutch-tui",
+    "crates/dutch-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+authors = ["Kirill Efimenko"]
+license = "MIT"
+repository = "https://gitlab.com/vivichv91/dutch"
+readme = "README.md"
+keywords = ["ai", "agent", "cli", "coding-agent", "llm"]
+categories = ["command-line-utilities", "development-tools"]
+publish = false
+
+[workspace.dependencies]
+# --- Internal crates ---------------------------------------------------------
+dutch-protocol = { path = "crates/dutch-protocol" }
+dutch-config = { path = "crates/dutch-config" }
+dutch-skills = { path = "crates/dutch-skills" }
+dutch-gateway = { path = "crates/dutch-gateway" }
+dutch-prompt-guard = { path = "crates/dutch-prompt-guard" }
+dutch-audit = { path = "crates/dutch-audit" }
+dutch-policy = { path = "crates/dutch-policy" }
+dutch-sandbox = { path = "crates/dutch-sandbox" }
+dutch-mcp = { path = "crates/dutch-mcp" }
+dutch-tools = { path = "crates/dutch-tools" }
+dutch-memory = { path = "crates/dutch-memory" }
+dutch-core = { path = "crates/dutch-core" }
+dutch-orchestrator = { path = "crates/dutch-orchestrator" }
+dutch-tui = { path = "crates/dutch-tui" }
+
+# --- External dependencies ---------------------------------------------------
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.9"
+tokio = { version = "1.45", features = [
+    "fs",
+    "io-util",
+    "macros",
+    "process",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+futures = "0.3"
+async-trait = "0.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "gzip",
+    "json",
+    "rustls-tls",
+    "stream",
+] }
+http = "1"
+http-body-util = "0.1"
+clap = { version = "4.5", features = ["derive"] }
+ratatui = "0.29"
+crossterm = "0.28"
+unicode-width = "0.2"
+regex = "1.11"
+globset = "0.4"
+walkdir = "2.5"
+ignore = "0.4"
+similar = "2.7"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1.16", features = ["serde", "v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+tempfile = "3.19"
+wiremock = "0.6"
+axum = "0.8"
+tower = "0.5"
+secrecy = { version = "0.10", features = ["serde"] }
+base64 = "0.22"
+eventsource-stream = "0.2"
+petgraph = "0.8"
+directories = "6.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+print_stdout = "deny"

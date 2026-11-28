@@ -1,0 +1,5 @@
+# TZ-0001: unwrap()/expect()/panic!() are forbidden in production code but may
+# be used inside #[cfg(test)] modules.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
