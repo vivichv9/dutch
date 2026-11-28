@@ -14,8 +14,8 @@ Dutch — MVP кодингового агента, который работае
 | :--- | :--- | :--- |
 | M0 | Инфраструктура: workspace, линты, pre-commit, GitLab CI/SAST | выполнена |
 | M1 | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | выполнена |
-| **M2** | LLM Gateway и кастомные HTTP-заголовки | **готова к MR** |
-| M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | не начата |
+| M2 | LLM Gateway и кастомные HTTP-заголовки | выполнена |
+| **M3** | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | **готова к MR** |
 | M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | не начата |
 | M5 | Сжатие контекста и опциональная векторная память | не начата |
 | M6 | Ядро Single Mode и мультиагентный оркестратор | не начата |
@@ -212,6 +212,49 @@ triggers:
 
 Интеграционные тесты используют локальный `MockGatewayServer` на `wiremock`
 и проверяют точные заголовки, стриминг, retry и ошибки без доступа в интернет.
+
+## Тулы, политика и аудит
+
+`dutch-tools` реализует `ToolRegistry` и `ToolDispatcher`. Встроенные
+инструменты:
+
+| Инструмент | Назначение |
+| :--- | :--- |
+| `read_file` | Чтение файла с `offset`/`limit`, путь внутри workspace |
+| `list_dir` | Листинг каталога |
+| `grep_search` | Поиск по регулярному выражению (`ignore` + `globset`) |
+| `apply_patch` | Патчи `*** Begin Patch … *** End Patch` с проверкой canonical path |
+| `shell_exec` | `/bin/sh -c` внутри `MacOsSeatbeltSandbox`, process group kill при timeout |
+| `load_skill` | Загрузка тела скилла через `SkillLoader` |
+
+`ToolDispatcher` прогоняет каждый вызов через конвейер безопасности:
+
+```text
+PermissionPolicy (Normal / Plan / Auto / SkipPermission)
+  → PreToolUse hooks (glob/regex, внешние скрипты, timeout → Deny)
+  → исполнение инструмента
+  → PromptGuardMiddleware (PassThroughGuard)
+  → PostToolUse hooks
+  → AuditLogger (append-only JSONL, redaction)
+```
+
+- `plan` жёстко запрещает все write/exec, `normal` требует approval,
+  `auto` и `skip_permission` разрешают.
+- Хуки получают JSON на stdin и отвечают JSON на stdout; некорректный вывод,
+  ненулевой exit code или превышение `timeout_ms` дают `Deny` (fail-closed),
+  первый `Deny` останавливает конвейер. `MutateArgs` подменяет аргументы.
+- `PassThroughGuard` в MVP пропускает всё, но middleware уже встроен в
+  диспетчер.
+- `dutch-audit` пишет append-only JSONL в
+  `~/.local/share/dutch/audit/<date>_<session_id>.jsonl` и маскирует
+  API-ключи, `Bearer`-токены, `password=`/`api_key=` и заголовки из
+  `redact_headers` строкой `[REDACTED]`.
+
+`dutch-sandbox` генерирует Seatbelt-профили для `/usr/bin/sandbox-exec`:
+`ReadOnly` запрещает все записи, `WorkspaceWrite` разрешает запись только в
+canonical workspace и запрещает запись в `.git/hooks`, `~/.ssh`,
+`~/.config/dutch` и сеть. На Linux/Windows возвращается
+`SandboxError::UnsupportedPlatform` (Post-MVP: Landlock/seccomp, AppContainer).
 
 ## Разработка
 

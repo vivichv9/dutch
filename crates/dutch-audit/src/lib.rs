@@ -1,14 +1,17 @@
-//! Append-only JSONL audit logger and secret redaction filter for Dutch.
+//! Append-only JSONL audit logging with mandatory secret redaction.
 //!
-//! Milestone M0 placeholder: the public API is introduced in the corresponding
-//! implementation milestone of TZ-0001.
+//! Every tool call is written to
+//! `~/.local/share/dutch/audit/<date>_<session_id>.jsonl`. The logger applies a
+//! [`RedactionFilter`] to `args_redacted` before writing, so callers cannot
+//! accidentally persist API keys, bearer tokens or sensitive headers.
 
 #![cfg_attr(test, allow(clippy::todo))]
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke_test() {
-        // Ensures the crate compiles and the test harness is wired up.
-    }
-}
+mod clock;
+mod error;
+mod logger;
+mod redaction;
+
+pub use error::AuditError;
+pub use logger::{AuditEvent, AuditLogger};
+pub use redaction::RedactionFilter;
