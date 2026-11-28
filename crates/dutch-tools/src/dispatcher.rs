@@ -12,7 +12,7 @@ use dutch_sandbox::{SandboxBackend, SandboxProfile};
 use dutch_skills::SkillLoader;
 use serde_json::Value;
 
-use crate::{ToolContext, ToolError, ToolOutput, ToolRegistry};
+use crate::{ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSource};
 
 /// A tool call requested by the model or a subagent.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +120,7 @@ impl ToolDispatcher {
             self.log_audit(
                 &request,
                 &request.arguments,
+                ToolSource::Builtin,
                 start,
                 "Error",
                 "error: unknown tool",
@@ -127,14 +128,15 @@ impl ToolDispatcher {
             return Err(ToolError::UnknownTool(request.tool_name));
         };
 
+        let source = tool.source();
         let descriptor = tool.descriptor();
-        if let Some(outcome) = self.check_policy(&request, &descriptor, start)? {
+        if let Some(outcome) = self.check_policy(&request, &descriptor, source, start)? {
             return Ok(outcome);
         }
 
         let mut hook_context = HookContext {
             tool_name: request.tool_name.clone(),
-            tool_source: "builtin".to_string(),
+            tool_source: source.as_str().to_string(),
             arguments: request.arguments.clone(),
             mode: self.config.mode,
             agent_id: request.agent_id.map(|id| id.to_string()),
@@ -144,11 +146,25 @@ impl ToolDispatcher {
         let pre_verdict = self.config.hooks.run_pre_tool_use(&hook_context).await?;
         let arguments = match pre_verdict {
             HookVerdict::Deny { reason, rule_id } => {
-                self.log_audit(&request, &request.arguments, start, "Deny", "denied")?;
+                self.log_audit(
+                    &request,
+                    &request.arguments,
+                    source,
+                    start,
+                    "Deny",
+                    "denied",
+                )?;
                 return Ok(DispatchOutcome::Denied { reason, rule_id });
             }
             HookVerdict::Ask { prompt_warning } => {
-                self.log_audit(&request, &request.arguments, start, "Ask", "needs_approval")?;
+                self.log_audit(
+                    &request,
+                    &request.arguments,
+                    source,
+                    start,
+                    "Ask",
+                    "needs_approval",
+                )?;
                 return Ok(DispatchOutcome::NeedsApproval { prompt_warning });
             }
             HookVerdict::MutateArgs {
@@ -172,12 +188,12 @@ impl ToolDispatcher {
             Ok(output) => output,
             Err(error) => {
                 let status = format!("error: {error}");
-                self.log_audit(&request, &arguments, start, "Allow", &status)?;
+                self.log_audit(&request, &arguments, source, start, "Allow", &status)?;
                 return Err(error);
             }
         };
 
-        self.inspect_tool_output(&request, &arguments, &mut output, start)
+        self.inspect_tool_output(&request, &arguments, source, &mut output, start)
             .await?;
 
         let post_verdict = self.config.hooks.run_post_tool_use(&hook_context).await?;
@@ -185,6 +201,7 @@ impl ToolDispatcher {
             self.log_audit(
                 &request,
                 &arguments,
+                source,
                 start,
                 "Deny",
                 "error: post hook denied",
@@ -192,7 +209,7 @@ impl ToolDispatcher {
             return Err(ToolError::PostHookDenied { reason, rule_id });
         }
 
-        self.log_audit(&request, &arguments, start, "Allow", "ok")?;
+        self.log_audit(&request, &arguments, source, start, "Allow", "ok")?;
         Ok(DispatchOutcome::Completed { output })
     }
 
@@ -200,6 +217,7 @@ impl ToolDispatcher {
         &self,
         request: &ToolCallRequest,
         arguments: &Value,
+        source: ToolSource,
         output: &mut ToolOutput,
         start: Instant,
     ) -> Result<(), ToolError> {
@@ -212,7 +230,7 @@ impl ToolDispatcher {
             .inspect_tool_output(
                 &TrustOrigin::ToolOutput {
                     tool_name: request.tool_name.clone(),
-                    tool_source: "builtin".to_string(),
+                    tool_source: source.as_str().to_string(),
                 },
                 &payload,
             )
@@ -226,6 +244,7 @@ impl ToolDispatcher {
                 self.log_audit(
                     request,
                     arguments,
+                    source,
                     start,
                     "Deny",
                     "error: prompt guard blocked",
@@ -240,18 +259,26 @@ impl ToolDispatcher {
         &self,
         request: &ToolCallRequest,
         descriptor: &ToolDescriptor,
+        source: ToolSource,
         start: Instant,
     ) -> Result<Option<DispatchOutcome>, ToolError> {
         match self.policy.decide(descriptor) {
             PermissionDecision::Deny { reason } => {
-                self.log_audit(request, &request.arguments, start, "Deny", "denied")?;
+                self.log_audit(request, &request.arguments, source, start, "Deny", "denied")?;
                 Ok(Some(DispatchOutcome::Denied {
                     reason,
                     rule_id: "permission_policy".to_string(),
                 }))
             }
             PermissionDecision::Ask { prompt_warning } => {
-                self.log_audit(request, &request.arguments, start, "Ask", "needs_approval")?;
+                self.log_audit(
+                    request,
+                    &request.arguments,
+                    source,
+                    start,
+                    "Ask",
+                    "needs_approval",
+                )?;
                 Ok(Some(DispatchOutcome::NeedsApproval { prompt_warning }))
             }
             PermissionDecision::Allow => Ok(None),
@@ -262,6 +289,7 @@ impl ToolDispatcher {
         &self,
         request: &ToolCallRequest,
         arguments: &Value,
+        source: ToolSource,
         start: Instant,
         hook_verdict: &str,
         exit_status: &str,
@@ -283,7 +311,7 @@ impl ToolDispatcher {
             turn_id: self.config.turn_id,
             tool_call_id: request.call_id.to_string(),
             mode: self.config.mode.as_str().to_string(),
-            tool_source: "builtin".to_string(),
+            tool_source: source.as_str().to_string(),
             tool_name: request.tool_name.clone(),
             args_redacted: arguments.clone(),
             hook_verdict: hook_verdict.to_string(),

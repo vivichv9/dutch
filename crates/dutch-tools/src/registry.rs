@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use dutch_mcp::McpToolBinding;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -22,11 +23,35 @@ pub struct ToolOutput {
     pub is_error: bool,
 }
 
+/// Where a tool implementation comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSource {
+    /// Built-in filesystem or shell tool.
+    Builtin,
+    /// Tool exposed by a trusted MCP server.
+    Mcp,
+}
+
+impl ToolSource {
+    /// Stable label used in hooks and audit records.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Builtin => "builtin",
+            Self::Mcp => "mcp",
+        }
+    }
+}
+
 /// A built-in or MCP tool.
 #[async_trait]
 pub trait Tool: Send + Sync {
     /// Tool metadata and JSON schema.
     fn descriptor(&self) -> ToolDescriptor;
+    /// Where the tool comes from; MCP adapters override this.
+    fn source(&self) -> ToolSource {
+        ToolSource::Builtin
+    }
     /// Executes the tool.
     ///
     /// # Errors
@@ -79,6 +104,21 @@ impl ToolRegistry {
             return Err(ToolError::DuplicateTool(descriptor.name));
         }
         self.tools.insert(descriptor.name, tool);
+        Ok(())
+    }
+
+    /// Registers tools discovered from trusted MCP servers.
+    ///
+    /// Names are prefixed with `mcp__<server_id>__<tool_name>`, so MCP tools
+    /// share the permission, hook, guard and audit pipeline with built-ins.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ToolError::DuplicateTool`] when a qualified name is taken.
+    pub fn register_mcp_tools(&mut self, bindings: Vec<McpToolBinding>) -> Result<(), ToolError> {
+        for binding in bindings {
+            self.register(Arc::new(crate::mcp::McpToolAdapter::new(binding)))?;
+        }
         Ok(())
     }
 

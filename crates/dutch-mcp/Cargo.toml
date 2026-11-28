@@ -10,5 +10,27 @@ readme.workspace = true
 publish.workspace = true
 description = "MCP client transports (stdio, Streamable HTTP, SSE) and trusted registry."
 
+[dependencies]
+async-trait = { workspace = true }
+dutch-config = { workspace = true }
+dutch-protocol = { workspace = true }
+dutch-sandbox = { workspace = true }
+eventsource-stream = { workspace = true }
+futures = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+wiremock = { workspace = true }
+
 [lints]
 workspace = true
