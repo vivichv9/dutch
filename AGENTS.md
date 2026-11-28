@@ -257,6 +257,30 @@ dutch-cli       <- единственный bin, связывает осталь
   - `Orchestrator::run` исполняет уровни параллельно и агрегирует
     `OrchestratorResult`.
 
+### 5.7 Контракты M7
+
+- `dutch-tui`:
+  - `TuiApp` — чистое состояние и `render(Frame)` без терминального I/O;
+  - `SessionStatus` (Runtime/Model/Mode/Context/Memory), `ApprovalRequest`,
+    `DiffView`, `SubagentNode`;
+  - `TuiEvent`/`TuiAction` — ключи, вставка, `Core(AgentEvent)`, статус,
+    approval, subagents, notice, diff;
+  - `TuiTerminal` включает raw mode + alternate screen и восстанавливает их в
+    `Drop`; `install_panic_hook` делает то же самое при панике;
+  - `render_markdown`/`render_diff` — стриминг Markdown/кода и unified diff.
+- `dutch-cli`:
+  - clap-флаги `--runtime`, `--orchestrator`, `--mode`,
+    `--dangerously-skip-permissions`, `--model`, `--trust`;
+  - `exec --json` — headless-запуск; single возвращает `text`/`events`,
+    orchestrator — `tasks`/`routing`;
+  - `RuntimeContext`/`AgentRuntime` собирают gateway, sandbox, hooks, audit,
+    skills, MCP-инструменты и `TurnEngine`;
+  - интерактивный цикл использует `TuiApp` и worker-канал `Prompt`/`Compact`;
+    approval повторяет промпт в Auto-режиме;
+  - `--trust` добавляет canonical project root в `trusted_projects.toml` через
+    `TrustRegistry::add`/`save` и перезагружает конфиг.
+- `ratatui` обновлён до 0.30 — устранены RUSTSEC-адвайзори в `lru`/`paste`.
+
 ## 6. Тесты
 
 - Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:

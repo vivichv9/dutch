@@ -7,6 +7,7 @@ use std::sync::Arc;
 use dutch_gateway::{
     ChatMessage, ChatRequest, ChatStreamEvent, FunctionCall, ToolCall, ToolDefinition, Usage,
 };
+use dutch_memory::estimate_messages_tokens;
 use dutch_memory::{CompactionInput, ContextCompactor};
 use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode, SessionId};
 use dutch_tools::{DispatchOutcome, ToolCallRequest, ToolDispatcher};
@@ -174,6 +175,34 @@ impl TurnEngine {
     #[must_use]
     pub fn history(&self) -> &[ChatMessage] {
         &self.history
+    }
+
+    /// Estimated tokens currently used by the protected prefix and history.
+    #[must_use]
+    pub fn context_tokens(&self) -> usize {
+        let mut all = self.protected_prefix.clone();
+        all.extend(self.history.iter().cloned());
+        estimate_messages_tokens(&all)
+    }
+
+    /// Forces a manual context compaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a memory error when compaction fails.
+    pub async fn compact_history(&mut self) -> Result<(), CoreError> {
+        let Some(compactor) = self.compactor.as_ref() else {
+            return Ok(());
+        };
+        let input = CompactionInput {
+            protected_prefix: self.protected_prefix.clone(),
+            history: self.history.clone(),
+        };
+        let result = compactor.compact(input).await?;
+        if result.messages.len() >= self.protected_prefix.len() {
+            self.history = result.messages[self.protected_prefix.len()..].to_vec();
+        }
+        Ok(())
     }
 
     /// Protected prefix (system prompt, `AGENTS.md`, skill index).
@@ -435,18 +464,33 @@ impl TurnEngine {
                         .push(ChatMessage::tool(&call.id, payload.to_string()));
                 }
                 DispatchOutcome::NeedsApproval { prompt_warning } => {
-                    let payload = json!({
-                        "error": "approval_required",
-                        "prompt_warning": prompt_warning,
-                    });
                     self.emit(AgentEvent::ToolCallFinished {
                         agent_id: self.config.agent_id,
                         call_id,
-                        output: payload.clone(),
+                        output: json!({
+                            "error": "approval_required",
+                            "prompt_warning": prompt_warning,
+                        }),
                     });
-                    self.history
-                        .push(ChatMessage::tool(&call.id, payload.to_string()));
-                    return Err(CoreError::ApprovalRequired { tool: call.name });
+                    self.history.push(ChatMessage::tool(
+                        &call.id,
+                        json!({
+                            "error": "approval_required",
+                            "prompt_warning": prompt_warning,
+                        })
+                        .to_string(),
+                    ));
+                    self.emit(AgentEvent::ApprovalRequested {
+                        agent_id: self.config.agent_id,
+                        call_id: CallId::parse(&call.id).unwrap_or_else(|_| CallId::new()),
+                        tool: call.name.clone(),
+                        arguments: call.arguments.clone(),
+                        prompt_warning,
+                    });
+                    return Err(CoreError::ApprovalRequired {
+                        tool: call.name,
+                        call_id: call.id,
+                    });
                 }
             }
             self.tool_calls += 1;
