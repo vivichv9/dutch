@@ -1,0 +1,7 @@
+[toolchain]
+# TZ-0001 allows either a pinned version or the current stable toolchain.
+# `stable` keeps local development working without an extra download; CI
+# installs the same channel through rustup.
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

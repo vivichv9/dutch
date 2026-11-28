@@ -1,93 +1,232 @@
 # Dutch
 
+> Терминальный CLI-агент для кодинга на Rust: single-режим, мультиагентный
+> оркестратор, TUI, macOS Seatbelt sandbox, Project Trust и обязательный JSONL
+> аудит.
 
+Dutch — MVP кодингового агента, который работает в терминале macOS. Проект
+реализуется по [TZ-0001](docs/TZ-0001.md) — исполняемой спецификации с восемью
+последовательными вехами M0–M7.
 
-## Getting started
+## Статус
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+| Веха | Содержание | Статус |
+| :--- | :--- | :--- |
+| **M0** | Инфраструктура: workspace, линты, pre-commit, GitLab CI/SAST | **готова к MR** |
+| M1 | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | не начата |
+| M2 | LLM Gateway и кастомные HTTP-заголовки | не начата |
+| M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | не начата |
+| M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | не начата |
+| M5 | Сжатие контекста и опциональная векторная память | не начата |
+| M6 | Ядро Single Mode и мультиагентный оркестратор | не начата |
+| M7 | TUI, CLI и сквозная приёмка MVP | не начата |
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+До вехи M7 бинарник `dutch` является компилируемой заглушкой.
 
-## Add your files
+## Архитектура
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+Cargo workspace из 15 крейтов. Внутренний граф зависимостей строго ациклический:
+`dutch-protocol` не зависит ни от одного внутреннего крейта, а `dutch-cli` —
+единственный бинарный крейт, связывающий остальные модули.
 
+| Крейт | Назначение |
+| :--- | :--- |
+| `dutch-protocol` | SQ/EQ-типы, JSON-RPC 2.0 DTO, идентификаторы (0 I/O-зависимостей) |
+| `dutch-config` | Global/Local TOML merge, Project Trust, CLI/runtime config |
+| `dutch-skills` | Иерархия `AGENTS.md` + загрузчик `SKILL.md` |
+| `dutch-gateway` | Единый LLM Gateway, `ModelCatalog`, `HeaderResolver` |
+| `dutch-prompt-guard` | `PromptGuardMiddleware` + MVP `PassThroughGuard` |
+| `dutch-audit` | Append-only JSONL аудит + `RedactionFilter` |
+| `dutch-policy` | 4 режима разрешений + PreToolUse/PostToolUse-хуки |
+| `dutch-sandbox` | `SandboxBackend` + `MacOsSeatbeltSandbox` |
+| `dutch-mcp` | MCP stdio / Streamable HTTP / SSE + Trusted Registry |
+| `dutch-tools` | `ToolRegistry`, `ToolDispatcher`, встроенные инструменты |
+| `dutch-memory` | `ContextCompactor` (всегда) + `VectorMemoryPort` (опционально) |
+| `dutch-core` | `TurnEngine`, `SubagentPool`, Budget/Cancel |
+| `dutch-orchestrator` | `TaskDag`, write-scope barrier, `ModelRouter` |
+| `dutch-tui` | TUI на ratatui + crossterm поверх SQ/EQ |
+| `dutch-cli` | Точка входа: clap, TUI bootstrap, `exec` |
+
+Подробные правила для агентов — в [AGENTS.md](AGENTS.md).
+
+## Требования
+
+- macOS 14+ на Apple Silicon (`aarch64-apple-darwin`) или Intel
+  (`x86_64-apple-darwin`).
+- Xcode Command Line Tools.
+- Актуальный stable Rust через `rustup` (канал и компоненты задаются в
+  [`rust-toolchain.toml`](rust-toolchain.toml)).
+- Git.
+
+## Установка
+
+### 1. Установите Rust
+
+```bash
+xcode-select --install
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustc --version
+cargo --version
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/vivichv91/dutch.git
-git branch -M main
-git push -uf origin main
+
+### 2. Соберите и установите бинарник
+
+```bash
+git clone git@gitlab.com:vivichv91/dutch.git
+cd dutch
+cargo install --path crates/dutch-cli --locked
+dutch --version
 ```
 
-## Integrate with your tools
+Альтернатива без установки в `$PATH`:
 
-* [Set up project integrations](https://gitlab.com/vivichv91/dutch/-/settings/integrations)
+```bash
+cargo build --release --locked -p dutch-cli
+./target/release/dutch --version
+```
 
-## Collaborate with your team
+### 3. Минимальный конфиг
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Создайте `~/.config/dutch/config.toml`:
 
-## Test and Deploy
+```toml
+[execution]
+mode = "normal"          # normal | plan | auto | skip_permission
 
-Use the built-in continuous integration in GitLab.
+[gateway]
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+[gateway.headers]
+X-Client-Name = "dutch"
 
-***
+[gateway.model_headers."gpt-4.1"]
+X-Client-Feature = "dutch-mvp"
 
-# Editing this README
+[memory]
+context_window = 200000
+trigger_ratio = 0.80
+keep_recent_turns = 4
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+[memory.vector]
+enabled = false
+```
 
-## Suggestions for a good README
+> Схема конфигурации финализируется в вехе M1. Значения выше — рабочий
+> минимальный пример, а не устойчивый публичный контракт.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+Экспортируйте ключ:
 
-## Name
-Choose a self-explaining name for your project.
+```bash
+export OPENAI_API_KEY="sk-..."
+```
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+Проектный конфиг кладётся в `.dutch/config.toml`. Он **не может** переопределить
+`execution_mode = "skip_permission"`, `gateway.base_url`, авторизационные
+`gateway.headers` и глобальные deny-хуки.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+## Разработка
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+### Инструменты
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+```bash
+cargo install cargo-deny cargo-nextest cargo-audit --locked
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+# pre-commit и gitleaks
+brew install pre-commit gitleaks
+# или: pipx install pre-commit && brew install gitleaks
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+pre-commit install
+```
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+> Если локально установлен Rust старше 1.91/1.95, свежие `cargo-nextest` и
+> `cargo-deny` могут отказаться собираться. Для Rust 1.89 проверены версии:
+> `cargo install cargo-deny --version 0.21.0 --locked` и
+> `cargo install cargo-nextest --version 0.9.128 --locked`.
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### Проверки перед завершением вехи
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo deny check
+cargo nextest run --workspace --locked
+```
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+JUnit-отчёт nextest:
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+```bash
+cargo nextest run --workspace --locked --profile ci
+# target/nextest/ci/junit.xml
+```
 
-## License
-For open source projects, say how it is licensed.
+Doctests nextest не запускает:
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+```bash
+cargo test --workspace --doc
+```
+
+### Если линковка падает с `tapi error: malformed file`
+
+На macOS 27 с Command Line Tools 27 `ld` может не понять новый формат
+`arm64e.x1` в `libSystem.tbd`. Это ошибка окружения, а не кода. Используйте
+предыдущий SDK:
+
+```bash
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+cargo build --release --locked -p dutch-cli
+```
+
+### Структура репозитория
+
+```text
+dutch/
+├── .gitlab-ci.yml          # lint, test (macOS), security, build
+├── .pre-commit-config.yaml # rustfmt, clippy, cargo-deny, gitleaks
+├── Cargo.toml              # workspace + lints + versions
+├── Cargo.lock              # зафиксированные версии
+├── rust-toolchain.toml     # stable + rustfmt + clippy
+├── deny.toml               # Zero-Telemetry бан-лист, лицензии, RustSec
+├── AGENTS.md               # инструкции для кодинговых агентов
+├── docs/
+│   ├── RFC-0001.md         # архитектурная спецификация
+│   ├── TZ-0001.md          # исполняемая спецификация MVP
+│   └── README.md
+└── crates/                 # 15 крейтов (см. таблицу выше)
+```
+
+## CI/CD
+
+Pipeline GitLab (`.gitlab-ci.yml`):
+
+| Stage | Jobs |
+| :--- | :--- |
+| `lint` | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo deny check` |
+| `test` | `cargo nextest run --workspace --locked --profile ci` на macOS runner |
+| `security` | SAST, Secret Detection, `cargo audit` |
+| `build` | `cargo build --release --locked -p dutch-cli` |
+
+Правила: один milestone = один Merge Request; ветки `feat/m0-infrastructure`,
+`feat/m1-protocol-config-skills` и т. д. Pipeline запускается для Merge Request
+и default branch.
+
+## Модель безопасности MVP
+
+- **Zero Telemetry**: телеметрийные и crash-reporting крейты запрещены на уровне
+  `deny.toml`.
+- **4 режима разрешений**: `normal`, `plan`, `auto`, `skip_permission`; `plan`
+  жёстко запрещает write/exec.
+- **macOS Seatbelt**: `sandbox-exec`-профили `ReadOnly` и `WorkspaceWrite`,
+  сеть запрещена по умолчанию.
+- **Project Trust**: локальные скиллы, MCP и хуки загружаются только в
+  доверенных каталогах.
+- **Аудит**: append-only JSONL в
+  `~/.local/share/dutch/audit/<date>_<session_id>.jsonl` с маскированием
+  секретов.
+- **PassThroughGuard**: в MVP guard пропускает всё, но middleware уже встроен в
+  диспетчер инструментов.
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).

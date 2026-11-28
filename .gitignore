@@ -1,0 +1,25 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Local toolchains used by CI-style checks (never commit)
+/.cargo-home/
+/.rustup/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local Dutch runtime state. Project-level configuration (.dutch/config.toml,
+# .dutch/skills, .dutch/mcp.toml) is versioned and must NOT be ignored.
+/.dutch/cache/
+/.dutch/audit/
+/.dutch/tmp/
