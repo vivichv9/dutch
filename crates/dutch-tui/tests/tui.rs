@@ -3,8 +3,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode};
 use dutch_tui::{
-    ApprovalRequest, DiffView, MemoryStatus, SessionStatus, SubagentNode, TuiAction, TuiApp,
-    TuiEvent, render_diff, render_markdown,
+    ApprovalRequest, DiffView, MemoryStatus, ModelOption, SessionStatus, SubagentNode, TuiAction,
+    TuiApp, TuiEvent, render_diff, render_markdown,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -48,8 +48,11 @@ fn typed(app: &mut TuiApp, text: &str) {
     }
 }
 
-fn completion_names(app: &TuiApp) -> Vec<&'static str> {
-    app.completions.iter().map(|command| command.name).collect()
+fn completion_labels(app: &TuiApp) -> Vec<&str> {
+    app.completions
+        .iter()
+        .map(|completion| completion.label.as_str())
+        .collect()
 }
 
 #[test]
@@ -142,16 +145,16 @@ fn slash_completion_filters_commands_by_prefix() {
     assert_eq!(app.completions.len(), 9);
 
     typed(&mut app, "m");
-    assert_eq!(completion_names(&app), vec!["/mode", "/model", "/mcp"]);
+    assert_eq!(completion_labels(&app), vec!["/mode", "/model", "/mcp"]);
 
     typed(&mut app, "o");
-    assert_eq!(completion_names(&app), vec!["/mode", "/model"]);
+    assert_eq!(completion_labels(&app), vec!["/mode", "/model"]);
 
     typed(&mut app, "d");
-    assert_eq!(completion_names(&app), vec!["/mode", "/model"]);
+    assert_eq!(completion_labels(&app), vec!["/mode", "/model"]);
 
     typed(&mut app, "e");
-    assert_eq!(completion_names(&app), vec!["/mode", "/model"]);
+    assert_eq!(completion_labels(&app), vec!["/mode", "/model"]);
 }
 
 #[test]
@@ -169,11 +172,113 @@ fn slash_completion_hides_for_plain_text_and_arguments() {
 fn slash_completion_is_case_insensitive_and_matches_aliases() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
     typed(&mut app, "/M");
-    assert_eq!(completion_names(&app), vec!["/mode", "/model", "/mcp"]);
+    assert_eq!(completion_labels(&app), vec!["/mode", "/model", "/mcp"]);
 
     let mut alias = TuiApp::new(status(AgentRuntimeKind::Single));
     typed(&mut alias, "/agents_");
-    assert_eq!(completion_names(&alias), vec!["/agents-md"]);
+    assert_eq!(completion_labels(&alias), vec!["/agents-md"]);
+}
+
+fn model_options() -> Vec<ModelOption> {
+    vec![
+        ModelOption {
+            id: "gateway/coder".to_string(),
+            description: "gateway · ctx 128000".to_string(),
+        },
+        ModelOption {
+            id: "gateway/coder-pro".to_string(),
+            description: "gateway · ctx 200000".to_string(),
+        },
+        ModelOption {
+            id: "gateway/reasoning".to_string(),
+            description: "gateway · ctx 200000".to_string(),
+        },
+    ]
+}
+
+#[test]
+fn model_completion_lists_and_filters_available_models() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.set_available_models(model_options());
+    typed(&mut app, "/model");
+    assert_eq!(
+        completion_labels(&app),
+        vec!["gateway/coder", "gateway/coder-pro", "gateway/reasoning"]
+    );
+
+    typed(&mut app, " coder");
+    assert_eq!(
+        completion_labels(&app),
+        vec!["gateway/coder", "gateway/coder-pro"]
+    );
+}
+
+#[test]
+fn model_completion_enter_selects_model() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.set_available_models(model_options());
+    typed(&mut app, "/model");
+
+    assert_eq!(
+        app.handle_event(enter()),
+        vec![TuiAction::SetModel("gateway/coder".to_string())]
+    );
+    assert!(app.input.is_empty());
+}
+
+#[test]
+fn model_completion_tab_fills_model_without_submitting() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.set_available_models(model_options());
+    typed(&mut app, "/model");
+
+    app.handle_event(key(KeyCode::Tab));
+    assert_eq!(app.input, "/model gateway/coder");
+    assert!(!app.completion_active());
+
+    assert_eq!(
+        app.handle_event(enter()),
+        vec![TuiAction::SetModel("gateway/coder".to_string())]
+    );
+}
+
+#[test]
+fn model_completion_falls_back_to_commands_when_catalog_is_empty() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/model");
+    assert_eq!(completion_labels(&app), vec!["/model"]);
+}
+
+#[test]
+fn model_completion_renders_models() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.set_available_models(model_options());
+    typed(&mut app, "/model");
+    let screen = render(&mut app, 100, 20);
+
+    assert!(screen.contains("Models"));
+    assert!(screen.contains("gateway/coder"));
+    assert!(screen.contains("gateway/reasoning"));
+}
+
+#[test]
+fn model_command_validates_against_catalog() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.set_available_models(model_options());
+
+    app.input = "/model GATEWAY/CODER".to_string();
+    assert_eq!(
+        app.handle_event(enter()),
+        vec![TuiAction::SetModel("gateway/coder".to_string())]
+    );
+
+    app.input = "/model unknown".to_string();
+    assert!(app.handle_event(enter()).is_empty());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("unknown model"))
+    );
 }
 
 #[test]

@@ -271,7 +271,10 @@ dutch-cli       <- единственный bin, связывает осталь
   - `SlashCommand`/`SLASH_COMMANDS` — единый реестр слэш-команд;
     `complete_slash_commands` фильтрует по префиксу (case-insensitive), TUI
     показывает список над вводом: `↑`/`↓` — выбор, `Tab`/`Enter` — принять,
-    `Esc` — закрыть.
+    `Esc` — закрыть;
+  - `/model` получает `ModelOption` из каталога gateway через
+    `AgentRuntime::model_options`; `↑`/`↓` и `Enter` выбирают модель,
+    `Tab` подставляет id в команду.
 - `dutch-cli`:
   - clap-флаги `--runtime`, `--orchestrator`, `--mode`,
     `--dangerously-skip-permissions`, `--model`, `--trust`;

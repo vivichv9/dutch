@@ -9,10 +9,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::Value;
 
-use crate::commands::{SLASH_COMMANDS, SlashCommand, complete_slash_commands};
+use crate::commands::{SLASH_COMMANDS, complete_slash_commands};
 use crate::markdown::{render_diff, render_markdown};
 use crate::model::{
-    ApprovalRequest, ChatLine, DiffView, LineKind, SessionStatus, SubagentNode, TuiAction, TuiEvent,
+    ApprovalRequest, ChatLine, Completion, CompletionKind, DiffView, LineKind, ModelOption,
+    SessionStatus, SubagentNode, TuiAction, TuiEvent,
 };
 
 const MAX_VISIBLE_COMPLETIONS: usize = 6;
@@ -28,8 +29,10 @@ pub struct TuiApp {
     pub stream: String,
     /// Current input line.
     pub input: String,
-    /// Slash commands matching the current input prefix.
-    pub completions: Vec<SlashCommand>,
+    /// Models available for the `/model` command.
+    pub available_models: Vec<ModelOption>,
+    /// Completion items matching the current input prefix.
+    pub completions: Vec<Completion>,
     /// Selected index in the completion list.
     pub completion_index: usize,
     /// Pending approval overlay.
@@ -59,6 +62,7 @@ impl TuiApp {
             transcript: Vec::new(),
             stream: String::new(),
             input: String::new(),
+            available_models: Vec::new(),
             completions: Vec::new(),
             completion_index: 0,
             approval: None,
@@ -132,9 +136,18 @@ impl TuiApp {
 
         match key.code {
             KeyCode::Enter => {
-                if self.should_accept_on_enter() {
-                    self.accept_completion();
-                    Vec::new()
+                if let Some(completion) = self.selected_completion() {
+                    if completion.submit_on_enter {
+                        self.input = completion.replacement;
+                        self.completions.clear();
+                        self.completion_index = 0;
+                        self.submit_input()
+                    } else if completion.replacement != self.input {
+                        self.accept_completion();
+                        Vec::new()
+                    } else {
+                        self.submit_input()
+                    }
                 } else {
                     self.submit_input()
                 }
@@ -226,8 +239,63 @@ impl TuiApp {
     }
 
     fn refresh_completions(&mut self) {
-        self.completions = complete_slash_commands(&self.input);
+        self.completions = self.build_completions(&self.input);
         self.completion_index = 0;
+    }
+
+    /// Replaces the models offered by `/model`.
+    pub fn set_available_models(&mut self, models: Vec<ModelOption>) {
+        let mut models = models;
+        models.sort_by(|left, right| left.id.cmp(&right.id));
+        self.available_models = models;
+        self.refresh_completions();
+    }
+
+    fn build_completions(&self, input: &str) -> Vec<Completion> {
+        let trimmed = input.trim_start();
+        if !trimmed.starts_with('/') {
+            return Vec::new();
+        }
+
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let command = parts.next().unwrap_or_default();
+        let argument = parts.next().unwrap_or_default().trim_start();
+
+        if command.eq_ignore_ascii_case("/model") && !self.available_models.is_empty() {
+            return self
+                .available_models
+                .iter()
+                .filter(|model| model.matches_prefix(argument))
+                .map(|model| Completion {
+                    replacement: format!("/model {}", model.id),
+                    label: model.id.clone(),
+                    hint: String::new(),
+                    description: model.description.clone(),
+                    kind: CompletionKind::Model,
+                    submit_on_enter: true,
+                })
+                .collect();
+        }
+
+        if argument.is_empty() && !trimmed.contains(char::is_whitespace) {
+            return complete_slash_commands(trimmed)
+                .into_iter()
+                .map(|command| Completion {
+                    replacement: if command.takes_args() {
+                        format!("{} ", command.name)
+                    } else {
+                        command.name.to_string()
+                    },
+                    label: command.name.to_string(),
+                    hint: command.args_hint.to_string(),
+                    description: command.description.to_string(),
+                    kind: CompletionKind::Command,
+                    submit_on_enter: false,
+                })
+                .collect();
+        }
+
+        Vec::new()
     }
 
     /// Whether the completion list is visible.
@@ -238,8 +306,8 @@ impl TuiApp {
 
     /// Currently selected completion, if any.
     #[must_use]
-    pub fn selected_completion(&self) -> Option<SlashCommand> {
-        self.completions.get(self.completion_index).copied()
+    pub fn selected_completion(&self) -> Option<Completion> {
+        self.completions.get(self.completion_index).cloned()
     }
 
     fn move_completion(&mut self, forward: bool) {
@@ -254,19 +322,11 @@ impl TuiApp {
         };
     }
 
-    fn should_accept_on_enter(&self) -> bool {
-        self.selected_completion()
-            .is_some_and(|command| !command.matches_name(self.input.trim()))
-    }
-
     fn accept_completion(&mut self) {
-        let Some(command) = self.selected_completion() else {
+        let Some(completion) = self.selected_completion() else {
             return;
         };
-        self.input = command.name.to_string();
-        if command.takes_args() {
-            self.input.push(' ');
-        }
+        self.input = completion.replacement;
         self.completions.clear();
         self.completion_index = 0;
     }
@@ -319,9 +379,20 @@ impl TuiApp {
                 if model.is_empty() {
                     self.notice = Some("usage: /model <catalog-model-id>".to_string());
                     Vec::new()
-                } else {
+                } else if let Some(known) = self
+                    .available_models
+                    .iter()
+                    .find(|candidate| candidate.id.eq_ignore_ascii_case(&model))
+                {
+                    let model = known.id.clone();
                     self.status.model.clone_from(&model);
                     vec![TuiAction::SetModel(model)]
+                } else if self.available_models.is_empty() {
+                    self.status.model.clone_from(&model);
+                    vec![TuiAction::SetModel(model)]
+                } else {
+                    self.notice = Some(format!("unknown model: {model}"));
+                    Vec::new()
                 }
             }
             "/compact" => vec![TuiAction::Compact],
@@ -511,7 +582,7 @@ impl TuiApp {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
 
-    fn completion_window(&self, max_rows: usize) -> (usize, &[SlashCommand]) {
+    fn completion_window(&self, max_rows: usize) -> (usize, &[Completion]) {
         let total = self.completions.len();
         let visible = total.min(max_rows).min(MAX_VISIBLE_COMPLETIONS);
         if visible == 0 {
@@ -534,28 +605,28 @@ impl TuiApp {
             return;
         }
 
-        let command_width = window
+        let primary_width = window
             .iter()
-            .map(|command| {
-                command.name.len()
-                    + if command.args_hint.is_empty() {
+            .map(|completion| {
+                completion.label.len()
+                    + if completion.hint.is_empty() {
                         0
                     } else {
-                        1 + command.args_hint.len()
+                        1 + completion.hint.len()
                     }
             })
             .max()
             .unwrap_or(0);
 
         let mut lines = Vec::with_capacity(window.len());
-        for (offset, command) in window.iter().enumerate() {
+        for (offset, completion) in window.iter().enumerate() {
             let selected = start + offset == self.completion_index;
-            let command_label = if command.args_hint.is_empty() {
-                command.name.to_string()
+            let primary = if completion.hint.is_empty() {
+                completion.label.clone()
             } else {
-                format!("{} {}", command.name, command.args_hint)
+                format!("{} {}", completion.label, completion.hint)
             };
-            let command_style = if selected {
+            let primary_style = if selected {
                 Style::default()
                     .fg(Color::White)
                     .add_modifier(Modifier::BOLD)
@@ -577,18 +648,26 @@ impl TuiApp {
                 Style::default()
             };
             lines.push(Line::from(vec![
-                Span::styled(format!("{command_label:<command_width$}"), command_style),
+                Span::styled(format!("{primary:<primary_width$}"), primary_style),
                 Span::styled("  ", separator_style),
-                Span::styled(command.description, description_style),
+                Span::styled(completion.description.clone(), description_style),
             ]));
         }
 
         let total = self.completions.len();
+        let title = if window
+            .first()
+            .is_some_and(|completion| completion.kind == CompletionKind::Model)
+        {
+            " Models "
+        } else {
+            " Commands "
+        };
         frame.render_widget(
             Paragraph::new(lines).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(format!(" Commands ({total}) "))
+                    .title(format!("{title}({total}) "))
                     .border_style(Style::default().fg(Color::Cyan)),
             ),
             area,

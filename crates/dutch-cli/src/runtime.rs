@@ -21,7 +21,7 @@ use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, ExecutionMode, Sessi
 use dutch_sandbox::{MacOsSeatbeltSandbox, SandboxProfile};
 use dutch_skills::{AgentsMdLoader, SkillDescriptor, SkillLoader};
 use dutch_tools::{DispatcherConfig, ToolDispatcher, ToolRegistry};
-use dutch_tui::{MemoryStatus, SessionStatus};
+use dutch_tui::{MemoryStatus, ModelOption, SessionStatus};
 use tokio::sync::mpsc;
 
 use crate::cli::Cli;
@@ -236,6 +236,20 @@ impl AgentRuntime {
             .map_or(DEFAULT_CONTEXT_WINDOW, |entry| {
                 usize::try_from(entry.context_window).unwrap_or(DEFAULT_CONTEXT_WINDOW)
             })
+    }
+
+    /// Models offered by the `/model` command.
+    #[must_use]
+    pub fn model_options(&self) -> Vec<ModelOption> {
+        self.gateway
+            .catalog()
+            .all()
+            .iter()
+            .map(|entry| ModelOption {
+                id: entry.id.clone(),
+                description: format!("{} · ctx {}", entry.provider, entry.context_window),
+            })
+            .collect()
     }
 
     /// Vector memory status for the status bar.

@@ -168,6 +168,54 @@ pub enum LineKind {
     Error,
 }
 
+/// One model exposed for the `/model` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelOption {
+    /// Stable model id, e.g. `gateway/coder-pro`.
+    pub id: String,
+    /// Short description shown in the completion list.
+    pub description: String,
+}
+
+impl ModelOption {
+    /// Whether `prefix` matches the id or any `/`-separated segment of it.
+    #[must_use]
+    pub fn matches_prefix(&self, prefix: &str) -> bool {
+        if prefix.is_empty() {
+            return true;
+        }
+        let prefix = prefix.to_ascii_lowercase();
+        let id = self.id.to_ascii_lowercase();
+        id.starts_with(&prefix) || id.split('/').any(|segment| segment.starts_with(&prefix))
+    }
+}
+
+/// Origin of a completion item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    /// Slash command name.
+    Command,
+    /// `/model` argument.
+    Model,
+}
+
+/// One item in the completion list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completion {
+    /// Full input after accepting the completion.
+    pub replacement: String,
+    /// Primary label (command name or model id).
+    pub label: String,
+    /// Secondary hint (command argument signature).
+    pub hint: String,
+    /// Description shown after the label.
+    pub description: String,
+    /// Completion origin.
+    pub kind: CompletionKind,
+    /// Whether `Enter` submits immediately after accepting.
+    pub submit_on_enter: bool,
+}
+
 /// Events fed into the TUI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TuiEvent {

@@ -406,7 +406,9 @@ TUI построен на ratatui 0.30 + crossterm:
 - слэш-команды: `/help`, `/mode`, `/model`, `/compact`, `/dag`, `/mcp`,
   `/skills`, `/agents-md`, `/audit`; при вводе `/` появляется список команд,
   который фильтруется по префиксу: `↑`/`↓` выбирают вариант, `Tab`/`Enter`
-  дополняют команду, `Esc` закрывает список.
+  дополняют команду, `Esc` закрывает список;
+- `/model` показывает каталог доступных моделей из `gateway.catalog`:
+  `↑`/`↓` выбирают модель, `Enter` применяет её, `Tab` подставляет id.
 
 `dutch exec --json` возвращает JSON с `runtime`, `mode`, `model`, `text` и
 `events` (single) либо `tasks` и `routing` (orchestrator).
