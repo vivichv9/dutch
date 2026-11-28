@@ -227,6 +227,36 @@ dutch-cli       <- единственный bin, связывает осталь
   - `build_vector_memory` валидирует конфиг, разрешает `env:` для Qdrant и
     требует `EmbeddingGateway` только при включённом backend.
 
+### 5.6 Контракты M6
+
+- `dutch-config`:
+  - `ExecutionConfig` получил `max_parallel_subagents` (4),
+    `max_recursion_depth` (2), `max_turns` (32), `token_budget` (200000);
+  - `Config::validate` требует, чтобы все лимиты были больше нуля.
+- `dutch-core`:
+  - `CancellationToken` — иерархическая отмена на `watch`-каналах с прямой
+    сигнализацией дочерних токенов и проверкой родительской цепочки;
+  - `ChatGateway` — потоковый шлюз (`stream_chat`), реализован для
+    `LlmGatewayClient`;
+  - `TurnEngine` собирает protected prefix (system prompt + `AGENTS.md` +
+    Skill Index), стримит ответ, аккумулирует `tool_calls`, диспатчит их
+    через `ToolDispatcher`, триггерит `ContextCompactor` и эмитит
+    `AgentEvent`;
+  - `SubagentPool` ограничивает параллелизм семафором, глубину —
+    `max_recursion_depth`, права — `cap_mode`
+    (`Plan < Normal < Auto < SkipPermission`), отмена — иерархическим
+    `CancellationToken`.
+- `dutch-orchestrator`:
+  - `TaskDag::build` проверяет уникальные id, зависимости, ацикличность
+    (топологическая сортировка) и добавляет рёбра для пересекающихся
+    `write_scope`;
+  - `TaskDag::levels()` группирует независимые задачи для параллельного
+    запуска;
+  - `ModelRouter` скорит каталог по tier, complexity, context и `hint`,
+    сохраняя `RoutingDecision.rationale`;
+  - `Orchestrator::run` исполняет уровни параллельно и агрегирует
+    `OrchestratorResult`.
+
 ## 6. Тесты
 
 - Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:

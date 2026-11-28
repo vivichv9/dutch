@@ -79,6 +79,8 @@ impl Config {
         }
         self.memory.vector.validate()?;
 
+        self.validate_execution()?;
+
         if self.gateway.timeout_secs == 0 {
             return Err(ConfigError::InvalidField {
                 field: "gateway.timeout_secs",
@@ -155,10 +157,45 @@ impl Config {
 
         Ok(())
     }
+
+    fn validate_execution(&self) -> Result<(), ConfigError> {
+        for (field, value) in [
+            (
+                "execution.max_parallel_subagents",
+                self.execution.max_parallel_subagents,
+            ),
+            (
+                "execution.max_recursion_depth",
+                self.execution.max_recursion_depth,
+            ),
+            ("execution.max_turns", self.execution.max_turns),
+            ("execution.token_budget", self.execution.token_budget),
+        ] {
+            if value == 0 {
+                return Err(ConfigError::InvalidField {
+                    field,
+                    message: "must be greater than zero".to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
+/// Default maximum number of concurrently running subagents.
+pub const DEFAULT_MAX_PARALLEL_SUBAGENTS: usize = 4;
+
+/// Default maximum nesting depth of subagents.
+pub const DEFAULT_MAX_RECURSION_DEPTH: usize = 2;
+
+/// Default maximum number of model turns per agent.
+pub const DEFAULT_MAX_TURNS: usize = 32;
+
+/// Default token budget per agent, in tokens.
+pub const DEFAULT_TOKEN_BUDGET: usize = 200_000;
+
 /// Execution defaults.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExecutionConfig {
     /// Permission mode.
@@ -167,6 +204,28 @@ pub struct ExecutionConfig {
     pub default_runtime: AgentRuntimeKind,
     /// Optional default model id from the gateway catalog.
     pub model: Option<String>,
+    /// Maximum number of concurrently running subagents.
+    pub max_parallel_subagents: usize,
+    /// Maximum nesting depth of subagents.
+    pub max_recursion_depth: usize,
+    /// Maximum number of model turns per agent.
+    pub max_turns: usize,
+    /// Token budget per agent.
+    pub token_budget: usize,
+}
+
+impl Default for ExecutionConfig {
+    fn default() -> Self {
+        Self {
+            mode: ExecutionMode::default(),
+            default_runtime: AgentRuntimeKind::default(),
+            model: None,
+            max_parallel_subagents: DEFAULT_MAX_PARALLEL_SUBAGENTS,
+            max_recursion_depth: DEFAULT_MAX_RECURSION_DEPTH,
+            max_turns: DEFAULT_MAX_TURNS,
+            token_budget: DEFAULT_TOKEN_BUDGET,
+        }
+    }
 }
 
 /// LLM gateway settings.

@@ -17,8 +17,8 @@ Dutch — MVP кодингового агента, который работае
 | M2 | LLM Gateway и кастомные HTTP-заголовки | выполнена |
 | M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | выполнена |
 | M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | выполнена |
-| **M5** | Сжатие контекста и опциональная векторная память | **готова к MR** |
-| M6 | Ядро Single Mode и мультиагентный оркестратор | не начата |
+| M5 | Сжатие контекста и опциональная векторная память | выполнена |
+| **M6** | Ядро Single Mode и мультиагентный оркестратор | **готова к MR** |
 | M7 | TUI, CLI и сквозная приёмка MVP | не начата |
 
 До вехи M7 бинарник `dutch` является компилируемой заглушкой.
@@ -97,6 +97,10 @@ agents_md_max_bytes = 32768
 mode = "normal"           # normal | plan | auto | skip_permission
 default_runtime = "single" # single | orchestrator
 model = "gateway/coder-pro"
+max_parallel_subagents = 4
+max_recursion_depth = 2
+max_turns = 32
+token_budget = 200000
 
 [gateway]
 base_url = "https://api.openai.com/v1"
@@ -343,6 +347,36 @@ sandbox_profile = "read_only"
 В MVP `lancedb` — встроенный dependency-free flat-индекс с контрактом каталога
 `memory.lance`; нативный движок LanceDB подключается Post-MVP без изменения
 порта `VectorMemoryPort`.
+
+## Ядро Single Mode и оркестратор
+
+`dutch-core` реализует асинхронный цикл SQ/EQ:
+
+- сборка контекста: system prompt → `AGENTS.md` → Skill Index → история;
+- стриминг ответа через `ChatGateway` и эмиссия `AgentEvent`;
+- `tool_calls` отправляются в `ToolDispatcher` (policy → PreToolUse → guard →
+  PostToolUse → audit);
+- `ContextCompactor` срабатывает по `trigger_ratio` и по ручному вызову;
+- лимиты `max_turns` и `token_budget`; отмена через `CancellationToken`.
+
+`SubagentPool` добавляет:
+
+- семафор `max_parallel_subagents` (по умолчанию 4);
+- `max_recursion_depth` (по умолчанию 2) и `max_turns`/`token_budget`;
+- монотонное сужение прав: `Plan < Normal < Auto < SkipPermission`;
+- иерархическую отмену: cancellation root-токена останавливает субагентов
+  менее чем за 500 мс.
+
+`dutch-orchestrator` реализует режим `--runtime orchestrator`:
+
+- `TaskDag` проверяет ацикличность (топологическая сортировка) и добавляет
+  рёбра между задачами с пересекающимися `write_scope`;
+- `TaskDag::levels()` возвращает уровни независимых задач;
+- `ModelRouter` выбирает модель из `ModelCatalog` по `TaskKind`,
+  `ComplexityTier`, размеру контекста и подсказке, сохраняя
+  `routing_rationale`;
+- `Orchestrator::run` параллельно исполняет независимые задачи уровня и
+  агрегирует результаты.
 
 ## Разработка
 

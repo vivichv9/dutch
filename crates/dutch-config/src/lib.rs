@@ -19,9 +19,10 @@ pub use loader::{ConfigLoader, ConfigPaths, DUTCH_PROJECT_DIR, LoadedConfig};
 pub use mcp::{LoadedMcpConfig, McpConfigLoader};
 pub use model::{
     CompactionConfig, CompactionStrategy, Config, CostClass, DEFAULT_AGENTS_MD_MAX_BYTES,
-    ExecutionConfig, GatewayConfig, GatewayProtocol, HookDecision, HookRule, HooksConfig,
-    LanceDbConfig, MatcherKind, McpConfig, McpConfigFile, McpSandboxProfile, McpServerConfig,
-    McpTransportKind, McpTrustConfig, MemoryConfig, ModelCatalogEntry, ProviderConfig,
-    QdrantConfig, VectorBackend, VectorConfig,
+    DEFAULT_MAX_PARALLEL_SUBAGENTS, DEFAULT_MAX_RECURSION_DEPTH, DEFAULT_MAX_TURNS,
+    DEFAULT_TOKEN_BUDGET, ExecutionConfig, GatewayConfig, GatewayProtocol, HookDecision, HookRule,
+    HooksConfig, LanceDbConfig, MatcherKind, McpConfig, McpConfigFile, McpSandboxProfile,
+    McpServerConfig, McpTransportKind, McpTrustConfig, MemoryConfig, ModelCatalogEntry,
+    ProviderConfig, QdrantConfig, VectorBackend, VectorConfig,
 };
 pub use trust::{ProjectTrustState, TrustRegistry, TrustRegistryFile, TrustedProject};

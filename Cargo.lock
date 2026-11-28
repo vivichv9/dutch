@@ -320,6 +320,22 @@ dependencies = [
 [[package]]
 name = "dutch-core"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dutch-config",
+ "dutch-gateway",
+ "dutch-memory",
+ "dutch-policy",
+ "dutch-prompt-guard",
+ "dutch-protocol",
+ "dutch-sandbox",
+ "dutch-tools",
+ "futures",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
 
 [[package]]
 name = "dutch-gateway"
@@ -384,6 +400,13 @@ dependencies = [
 [[package]]
 name = "dutch-orchestrator"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dutch-config",
+ "serde",
+ "thiserror",
+ "tokio",
+]
 
 [[package]]
 name = "dutch-policy"
