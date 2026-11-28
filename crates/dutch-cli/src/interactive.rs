@@ -27,6 +27,8 @@ pub struct InteractiveOptions {
 enum WorkerCommand {
     Prompt(String),
     Compact,
+    SetModel(String),
+    SetMode(ExecutionMode),
 }
 
 struct InteractiveSession {
@@ -35,8 +37,6 @@ struct InteractiveSession {
     approval_tx: mpsc::UnboundedSender<(CallId, bool)>,
     command_tx: mpsc::UnboundedSender<WorkerCommand>,
     worker: JoinHandle<()>,
-    mode: ExecutionMode,
-    model: String,
 }
 
 impl InteractiveSession {
@@ -44,23 +44,14 @@ impl InteractiveSession {
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let (mut engine, engine_events) = runtime.engine(AgentId::new(), mode, &model)?;
         let approval_tx = engine.enable_approvals();
-        let (command_tx, worker) = spawn_worker(engine, engine_events, events_tx);
+        let (command_tx, worker) = spawn_worker(runtime.clone(), engine, engine_events, events_tx);
         Ok(Self {
             runtime,
             events_rx,
             approval_tx,
             command_tx,
             worker,
-            mode,
-            model,
         })
-    }
-
-    fn rebuild(&mut self) -> Result<()> {
-        let session = Self::new(self.runtime.clone(), self.mode, self.model.clone())?;
-        self.worker.abort();
-        *self = session;
-        Ok(())
     }
 
     fn submit(&self, prompt: String) {
@@ -135,7 +126,7 @@ fn process_actions(
     actions: Vec<TuiAction>,
 ) -> Result<()> {
     for action in actions {
-        if let Some(notice) = show_notice(&session.runtime, &session.model, &action) {
+        if let Some(notice) = show_notice(&session.runtime, &app.status.model, &action) {
             app.handle_event(TuiEvent::Notice(notice));
             continue;
         }
@@ -145,7 +136,7 @@ fn process_actions(
                 if session.runtime.context.runtime == AgentRuntimeKind::Orchestrator {
                     app.subagents = vec![SubagentNode {
                         id: "main".to_string(),
-                        model: session.model.clone(),
+                        model: app.status.model.clone(),
                         status: "running".to_string(),
                         children: Vec::new(),
                     }];
@@ -169,20 +160,16 @@ fn process_actions(
                 app.handle_event(TuiEvent::Notice(notice.to_string()));
             }
             TuiAction::SetMode(mode) => {
-                session.mode = mode;
-                session.rebuild()?;
-                app.handle_event(TuiEvent::Status(
-                    session.runtime.status(&session.model, session.mode),
-                ));
-                app.handle_event(TuiEvent::Notice(format!("mode set to {}", mode.as_str())));
+                session
+                    .command_tx
+                    .send(WorkerCommand::SetMode(mode))
+                    .map_err(|_| anyhow::anyhow!("session worker is unavailable"))?;
             }
             TuiAction::SetModel(model) => {
-                session.model = model;
-                session.rebuild()?;
-                app.handle_event(TuiEvent::Status(
-                    session.runtime.status(&session.model, session.mode),
-                ));
-                app.handle_event(TuiEvent::Notice(format!("model set to {}", session.model)));
+                session
+                    .command_tx
+                    .send(WorkerCommand::SetModel(model))
+                    .map_err(|_| anyhow::anyhow!("session worker is unavailable"))?;
             }
             TuiAction::Quit => app.quit = true,
             TuiAction::ShowDag
@@ -221,26 +208,61 @@ fn show_notice(runtime: &AgentRuntime, model: &str, action: &TuiAction) -> Optio
 }
 
 fn spawn_worker(
+    runtime: Arc<AgentRuntime>,
     mut engine: dutch_core::TurnEngine,
     mut engine_events: mpsc::UnboundedReceiver<AgentEvent>,
     events_tx: mpsc::UnboundedSender<TuiEvent>,
 ) -> (mpsc::UnboundedSender<WorkerCommand>, JoinHandle<()>) {
     let _ = events_tx.send(TuiEvent::ContextUsage(engine.context_tokens()));
-    let forward_tx = events_tx.clone();
-    tokio::spawn(async move {
-        while let Some(event) = engine_events.recv().await {
-            if forward_tx.send(TuiEvent::Core(event)).is_err() {
-                break;
-            }
-        }
-    });
-
     let (command_tx, mut command_rx) = mpsc::unbounded_channel();
     let handle = tokio::spawn(async move {
         while let Some(command) = command_rx.recv().await {
             let result = match command {
+                WorkerCommand::SetModel(model) => {
+                    let window = runtime.context_window(&model);
+                    engine.set_model(model, window);
+                    publish_settings(
+                        &runtime,
+                        &engine,
+                        &events_tx,
+                        format!("model set to {}", engine.model()),
+                    );
+                    Ok(())
+                }
+                WorkerCommand::SetMode(mode) => {
+                    match runtime.dispatcher(mode) {
+                        Ok(dispatcher) => {
+                            engine.set_dispatcher(Arc::new(dispatcher));
+                            publish_settings(
+                                &runtime,
+                                &engine,
+                                &events_tx,
+                                format!("mode set to {}", mode.as_str()),
+                            );
+                        }
+                        Err(error) => {
+                            let _ = events_tx
+                                .send(TuiEvent::Notice(format!("mode change failed: {error}")));
+                        }
+                    }
+                    Ok(())
+                }
                 WorkerCommand::Prompt(prompt) => {
-                    let result = engine.run(prompt).await;
+                    let result = {
+                        let turn = engine.run(prompt);
+                        tokio::pin!(turn);
+                        loop {
+                            tokio::select! {
+                                result = &mut turn => break result,
+                                Some(event) = engine_events.recv() => {
+                                    let _ = events_tx.send(TuiEvent::Core(event));
+                                }
+                            }
+                        }
+                    };
+                    while let Ok(event) = engine_events.try_recv() {
+                        let _ = events_tx.send(TuiEvent::Core(event));
+                    }
                     let _ = events_tx.send(TuiEvent::ContextUsage(engine.context_tokens()));
                     result.map(|_| ())
                 }
@@ -266,4 +288,16 @@ fn spawn_worker(
         }
     });
     (command_tx, handle)
+}
+
+fn publish_settings(
+    runtime: &AgentRuntime,
+    engine: &dutch_core::TurnEngine,
+    events: &mpsc::UnboundedSender<TuiEvent>,
+    notice: String,
+) {
+    let mut status = runtime.status(engine.model(), engine.mode());
+    status.context_used_tokens = engine.context_tokens();
+    let _ = events.send(TuiEvent::Status(status));
+    let _ = events.send(TuiEvent::Notice(notice));
 }

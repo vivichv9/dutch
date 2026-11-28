@@ -217,6 +217,18 @@ impl TurnEngine {
         &self.config.model
     }
 
+    /// Selects the model and context window for subsequent turns.
+    pub fn set_model(&mut self, model: String, context_window_tokens: usize) {
+        self.config.model = model;
+        self.config.context_window_tokens = context_window_tokens;
+    }
+
+    /// Applies the new dispatcher's permission mode for subsequent tool calls.
+    pub fn set_dispatcher(&mut self, dispatcher: Arc<ToolDispatcher>) {
+        self.config.mode = dispatcher.mode();
+        self.dispatcher = dispatcher;
+    }
+
     /// Current conversation history (without the protected prefix).
     #[must_use]
     pub fn history(&self) -> &[ChatMessage] {
