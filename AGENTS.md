@@ -267,7 +267,11 @@ dutch-cli       <- единственный bin, связывает осталь
     approval, subagents, notice, diff;
   - `TuiTerminal` включает raw mode + alternate screen и восстанавливает их в
     `Drop`; `install_panic_hook` делает то же самое при панике;
-  - `render_markdown`/`render_diff` — стриминг Markdown/кода и unified diff.
+  - `render_markdown`/`render_diff` — стриминг Markdown/кода и unified diff;
+  - `SlashCommand`/`SLASH_COMMANDS` — единый реестр слэш-команд;
+    `complete_slash_commands` фильтрует по префиксу (case-insensitive), TUI
+    показывает список над вводом: `↑`/`↓` — выбор, `Tab`/`Enter` — принять,
+    `Esc` — закрыть.
 - `dutch-cli`:
   - clap-флаги `--runtime`, `--orchestrator`, `--mode`,
     `--dangerously-skip-permissions`, `--model`, `--trust`;

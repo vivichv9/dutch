@@ -6,12 +6,14 @@
 #![cfg_attr(test, allow(clippy::todo))]
 
 mod app;
+mod commands;
 mod error;
 mod markdown;
 mod model;
 mod terminal;
 
 pub use app::TuiApp;
+pub use commands::{SLASH_COMMANDS, SlashCommand, complete_slash_commands};
 pub use error::TuiError;
 pub use markdown::{render_diff, render_markdown};
 pub use model::{

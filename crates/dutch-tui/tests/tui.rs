@@ -42,6 +42,16 @@ fn enter() -> TuiEvent {
     key(KeyCode::Enter)
 }
 
+fn typed(app: &mut TuiApp, text: &str) {
+    for character in text.chars() {
+        app.handle_event(key(KeyCode::Char(character)));
+    }
+}
+
+fn completion_names(app: &TuiApp) -> Vec<&'static str> {
+    app.completions.iter().map(|command| command.name).collect()
+}
+
 #[test]
 fn status_bar_renders_runtime_model_mode_context_memory() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
@@ -116,11 +126,127 @@ fn slash_commands_are_parsed() {
         ("/mcp", TuiAction::ShowMcp),
         ("/skills", TuiAction::ShowSkills),
         ("/agents-md", TuiAction::ShowAgentsMd),
+        ("/agents_md", TuiAction::ShowAgentsMd),
         ("/audit", TuiAction::ShowAudit),
     ] {
         app.input = command.to_string();
         assert_eq!(app.handle_event(enter()), vec![expected.clone()]);
     }
+}
+
+#[test]
+fn slash_completion_filters_commands_by_prefix() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+
+    typed(&mut app, "/");
+    assert_eq!(app.completions.len(), 9);
+
+    typed(&mut app, "m");
+    assert_eq!(completion_names(&app), vec!["/mode", "/model", "/mcp"]);
+
+    typed(&mut app, "o");
+    assert_eq!(completion_names(&app), vec!["/mode", "/model"]);
+
+    typed(&mut app, "d");
+    assert_eq!(completion_names(&app), vec!["/mode", "/model"]);
+
+    typed(&mut app, "e");
+    assert_eq!(completion_names(&app), vec!["/mode", "/model"]);
+}
+
+#[test]
+fn slash_completion_hides_for_plain_text_and_arguments() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "hello");
+    assert!(!app.completion_active());
+
+    let mut arguments = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut arguments, "/mode ");
+    assert!(!arguments.completion_active());
+}
+
+#[test]
+fn slash_completion_is_case_insensitive_and_matches_aliases() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/M");
+    assert_eq!(completion_names(&app), vec!["/mode", "/model", "/mcp"]);
+
+    let mut alias = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut alias, "/agents_");
+    assert_eq!(completion_names(&alias), vec!["/agents-md"]);
+}
+
+#[test]
+fn slash_completion_tab_accepts_selected_command() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/mo");
+    app.handle_event(key(KeyCode::Tab));
+
+    assert_eq!(app.input, "/mode ");
+    assert!(!app.completion_active());
+
+    let mut second = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut second, "/m");
+    second.handle_event(key(KeyCode::Down));
+    second.handle_event(key(KeyCode::Tab));
+    assert_eq!(second.input, "/model ");
+}
+
+#[test]
+fn slash_completion_enter_completes_prefix_but_submits_exact_command() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/comp");
+    assert!(app.handle_event(enter()).is_empty());
+    assert_eq!(app.input, "/compact");
+    assert!(!app.completion_active());
+
+    assert_eq!(app.handle_event(enter()), vec![TuiAction::Compact]);
+
+    typed(&mut app, "/compact");
+    assert_eq!(app.handle_event(enter()), vec![TuiAction::Compact]);
+}
+
+#[test]
+fn slash_completion_escape_closes_popup_before_quit() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/m");
+
+    assert!(app.handle_event(key(KeyCode::Esc)).is_empty());
+    assert!(!app.quit);
+    assert!(!app.completion_active());
+    assert_eq!(app.input, "/m");
+
+    assert_eq!(app.handle_event(key(KeyCode::Esc)), vec![TuiAction::Quit]);
+}
+
+#[test]
+fn slash_completion_renders_popup_above_input() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/m");
+    let screen = render(&mut app, 100, 20);
+
+    assert!(screen.contains("Commands"));
+    assert!(screen.contains("/mode"));
+    assert!(screen.contains("/model"));
+    assert!(screen.contains("switch permission mode"));
+
+    let mut plain = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut plain, "hello");
+    let screen = render(&mut plain, 100, 20);
+    assert!(!screen.contains("Commands"));
+}
+
+#[test]
+fn help_lists_all_registered_commands() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/help");
+    assert!(app.handle_event(enter()).is_empty());
+
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(notice.contains("/mode"));
+    assert!(notice.contains("/model"));
+    assert!(notice.contains("/agents-md"));
+    assert!(notice.contains("/help"));
 }
 
 #[test]

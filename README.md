@@ -19,7 +19,7 @@ Dutch — MVP кодингового агента, который работае
 | M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | выполнена |
 | M5 | Сжатие контекста и опциональная векторная память | выполнена |
 | M6 | Ядро Single Mode и мультиагентный оркестратор | выполнена |
-| **M7** | TUI, CLI и сквозная приёмка MVP | **готова к MR** |
+| **M7** | TUI, CLI и сквозная приёмка MVP | **выполнена** |
 
 ## Архитектура
 
@@ -403,8 +403,10 @@ TUI построен на ratatui 0.30 + crossterm:
 - потоковый Markdown/код, инлайн unified diff и approval-оверлей;
 - панель дерева субагентов в режиме Orchestrator;
 - panic-hook восстанавливает raw mode и alternate screen;
-- слэш-команды: `/mode`, `/model`, `/compact`, `/dag`, `/mcp`, `/skills`,
-  `/agents-md`, `/audit`.
+- слэш-команды: `/help`, `/mode`, `/model`, `/compact`, `/dag`, `/mcp`,
+  `/skills`, `/agents-md`, `/audit`; при вводе `/` появляется список команд,
+  который фильтруется по префиксу: `↑`/`↓` выбирают вариант, `Tab`/`Enter`
+  дополняют команду, `Esc` закрывает список.
 
 `dutch exec --json` возвращает JSON с `runtime`, `mode`, `model`, `text` и
 `events` (single) либо `tasks` и `routing` (orchestrator).
