@@ -361,6 +361,47 @@ fn help_lists_all_registered_commands() {
 }
 
 #[test]
+fn notice_is_dismissed_by_next_key_press() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.handle_event(TuiEvent::Notice(
+        "Context ~1/1000 tokens · Reported tokens 3".to_string(),
+    ));
+    assert!(app.notice.is_some());
+    assert!(render(&mut app, 120, 20).contains("Reported tokens"));
+
+    app.handle_event(key(KeyCode::Char('a')));
+    assert!(app.notice.is_none());
+    assert!(!render(&mut app, 120, 20).contains("Reported tokens"));
+}
+
+#[test]
+fn notice_survives_events_but_not_user_input() {
+    let agent_id = AgentId::new();
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.handle_event(TuiEvent::Notice("usage shown".to_string()));
+    app.handle_event(TuiEvent::Core(AgentEvent::TurnCompleted { agent_id }));
+    assert!(app.notice.is_some(), "core events must keep the notice");
+
+    app.handle_event(key(KeyCode::Char('x')));
+    assert!(app.notice.is_none(), "a key press must dismiss the notice");
+}
+
+#[test]
+fn notice_dismissal_does_not_swallow_commands() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.handle_event(TuiEvent::Notice("stale notice".to_string()));
+
+    typed(&mut app, "/help");
+    let actions = app.handle_event(enter());
+    assert!(actions.is_empty());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("commands:"))
+    );
+}
+
+#[test]
 fn plain_input_is_submitted() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
     app.handle_event(key(KeyCode::Char('h')));
