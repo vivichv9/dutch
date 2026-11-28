@@ -8,6 +8,7 @@
 mod context;
 mod dispatcher;
 mod error;
+mod mcp;
 mod patch;
 mod path;
 mod registry;
@@ -17,7 +18,8 @@ pub use context::ToolContext;
 pub use dispatcher::{DispatchOutcome, DispatcherConfig, ToolCallRequest, ToolDispatcher};
 pub use dutch_policy::{ToolDescriptor, ToolKind};
 pub use error::ToolError;
-pub use registry::{Tool, ToolOutput, ToolRegistry};
+pub use mcp::McpToolAdapter;
+pub use registry::{Tool, ToolOutput, ToolRegistry, ToolSource};
 pub use tools::{
     ApplyPatchTool, GrepSearchTool, ListDirTool, LoadSkillTool, ReadFileTool, ShellExecTool,
 };

@@ -15,6 +15,9 @@ pub const CONFIG_FILE_NAME: &str = "config.toml";
 /// Name of the trusted projects registry.
 pub const TRUST_REGISTRY_FILE_NAME: &str = "trusted_projects.toml";
 
+/// Name of the MCP configuration file.
+pub const MCP_CONFIG_FILE_NAME: &str = "mcp.toml";
+
 /// Name of the project-local Dutch directory.
 pub const DUTCH_PROJECT_DIR: &str = ".dutch";
 
@@ -86,6 +89,20 @@ impl ConfigPaths {
         self.project_root
             .as_ref()
             .map(|root| root.join(DUTCH_PROJECT_DIR).join(CONFIG_FILE_NAME))
+    }
+
+    /// Global MCP configuration path.
+    #[must_use]
+    pub fn global_mcp_config_path(&self) -> PathBuf {
+        self.global_dir.join(MCP_CONFIG_FILE_NAME)
+    }
+
+    /// Project-local MCP configuration path, if a project root is known.
+    #[must_use]
+    pub fn local_mcp_config_path(&self) -> Option<PathBuf> {
+        self.project_root
+            .as_ref()
+            .map(|root| root.join(DUTCH_PROJECT_DIR).join(MCP_CONFIG_FILE_NAME))
     }
 }
 
