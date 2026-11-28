@@ -451,7 +451,6 @@ impl TuiApp {
         match known.name {
             "/mode" => {
                 if let Some(mode) = parts.next().and_then(parse_mode) {
-                    self.status.mode = mode;
                     vec![TuiAction::SetMode(mode)]
                 } else {
                     self.notice =
@@ -470,16 +469,15 @@ impl TuiApp {
                     .find(|candidate| candidate.id.eq_ignore_ascii_case(&model))
                 {
                     let model = known.id.clone();
-                    self.status.model.clone_from(&model);
                     vec![TuiAction::SetModel(model)]
                 } else if self.available_models.is_empty() {
-                    self.status.model.clone_from(&model);
                     vec![TuiAction::SetModel(model)]
                 } else {
                     self.notice = Some(format!("unknown model: {model}"));
                     Vec::new()
                 }
             }
+            "/usage" => vec![TuiAction::ShowUsage],
             "/compact" => vec![TuiAction::Compact],
             "/dag" => vec![TuiAction::ShowDag],
             "/mcp" => vec![TuiAction::ShowMcp],

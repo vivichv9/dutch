@@ -742,3 +742,75 @@ async fn interactive_approval_resumes_only_the_selected_call() {
         ]
     );
 }
+
+#[tokio::test]
+async fn switching_model_and_mode_preserves_conversation_and_budget() {
+    let temp = TempDir::new().expect("temp");
+    let root = workspace(&temp);
+    let finished = ChatStreamEvent::Finished {
+        finish_reason: Some("stop".into()),
+        usage: Some(Usage {
+            prompt_tokens: 5,
+            completion_tokens: 1,
+            total_tokens: 6,
+        }),
+    };
+    let gateway = Arc::new(FakeGateway::new(vec![
+        vec![
+            ChatStreamEvent::MessageDelta {
+                content: "Saved.".into(),
+            },
+            finished.clone(),
+        ],
+        vec![ChatStreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("c1".into()),
+            name: Some("echo".into()),
+            arguments: Some("{}".into()),
+        }],
+        vec![finished.clone()],
+        vec![finished],
+    ]));
+    let (sender, _rx) = mpsc::unbounded_channel();
+    let mut config = engine_config(ExecutionMode::Auto);
+    config.token_budget = Some(12);
+    let mut engine = TurnEngine::new(
+        config,
+        gateway.clone(),
+        dispatcher(&temp, &root),
+        sender,
+        CancellationToken::new(),
+    );
+    engine.run("Remember 42.").await.expect("first turn");
+    let history = engine.history().to_vec();
+    engine.set_model("other".into(), 50_000);
+    engine.set_dispatcher(dispatcher_for(
+        &temp,
+        &root,
+        ExecutionMode::Plan,
+        ToolKind::Execute,
+    ));
+    let result = engine.run("Continue.").await.expect("second turn");
+    assert_eq!(result.tokens_used, 12);
+    let usage = engine.usage();
+    assert_eq!(usage.reported_tokens, 12);
+    assert_eq!(usage.budget, Some(12));
+    assert_eq!(usage.context_tokens, engine.context_tokens());
+    assert_eq!(usage.window_tokens, 50_000);
+    assert_eq!(usage.model_calls, 3);
+    assert_eq!(usage.tool_calls, 1);
+    {
+        let requests = gateway.requests.lock().expect("requests");
+        assert_eq!(requests[1].model, "other");
+        let mut expected = history;
+        expected.push(ChatMessage::user("Continue."));
+        assert!(requests[1].messages.ends_with(&expected));
+        assert!(
+            matches!(requests[2].messages.last(), Some(ChatMessage::Tool { content, .. }) if content.contains("permission_policy"))
+        );
+    }
+    assert!(matches!(
+        engine.run("Again.").await,
+        Err(CoreError::TokenBudgetExceeded { token_budget: 12 })
+    ));
+}

@@ -264,6 +264,8 @@ pub enum TuiAction {
         /// Whether the call is approved.
         approved: bool,
     },
+    /// Show current context and cumulative session usage.
+    ShowUsage,
     /// Force context compaction.
     Compact,
     /// Change permission mode.
