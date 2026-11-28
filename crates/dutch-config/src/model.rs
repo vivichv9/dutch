@@ -65,6 +65,20 @@ impl Config {
             });
         }
 
+        if self
+            .memory
+            .compaction
+            .compaction_model
+            .as_deref()
+            .is_some_and(|model| model.trim().is_empty())
+        {
+            return Err(ConfigError::InvalidField {
+                field: "memory.compaction.compaction_model",
+                message: "must not be empty".to_string(),
+            });
+        }
+        self.memory.vector.validate()?;
+
         if self.gateway.timeout_secs == 0 {
             return Err(ConfigError::InvalidField {
                 field: "gateway.timeout_secs",
@@ -268,6 +282,9 @@ pub struct CompactionConfig {
     pub keep_recent_turns: usize,
     /// Compaction strategy.
     pub strategy: CompactionStrategy,
+    /// Optional model id used for gateway-side compaction.
+    #[serde(default)]
+    pub compaction_model: Option<String>,
 }
 
 impl Default for CompactionConfig {
@@ -277,6 +294,7 @@ impl Default for CompactionConfig {
             trigger_ratio: DEFAULT_TRIGGER_RATIO,
             keep_recent_turns: DEFAULT_KEEP_RECENT_TURNS,
             strategy: CompactionStrategy::default(),
+            compaction_model: None,
         }
     }
 }
@@ -293,11 +311,149 @@ pub enum CompactionStrategy {
 }
 
 /// Optional vector memory settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VectorConfig {
     /// Disabled by default: no vector database, files or network requests.
     pub enabled: bool,
+    /// Selected vector backend.
+    pub backend: VectorBackend,
+    /// Gateway model id used to embed text.
+    pub embedding_model: String,
+    /// Maximum number of memories returned by a search.
+    pub top_k: u32,
+    /// `LanceDB` adapter settings.
+    pub lancedb: LanceDbConfig,
+    /// Qdrant adapter settings.
+    pub qdrant: QdrantConfig,
+}
+
+impl Default for VectorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            backend: VectorBackend::default(),
+            embedding_model: "gateway/text-embedding-3-small".to_string(),
+            top_k: 8,
+            lancedb: LanceDbConfig::default(),
+            qdrant: QdrantConfig::default(),
+        }
+    }
+}
+
+impl VectorConfig {
+    /// Validates the vector memory configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidField`] when an enabled configuration is
+    /// missing a backend, embedding model, path or URL.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.embedding_model.trim().is_empty() {
+            return Err(ConfigError::InvalidField {
+                field: "memory.vector.embedding_model",
+                message: "must not be empty".to_string(),
+            });
+        }
+        if self.top_k == 0 {
+            return Err(ConfigError::InvalidField {
+                field: "memory.vector.top_k",
+                message: "must be greater than zero".to_string(),
+            });
+        }
+
+        if !self.enabled {
+            return Ok(());
+        }
+
+        match self.backend {
+            VectorBackend::None => {
+                return Err(ConfigError::InvalidField {
+                    field: "memory.vector.backend",
+                    message: "enabled vector memory requires backend = lancedb or qdrant"
+                        .to_string(),
+                });
+            }
+            VectorBackend::LanceDb => {
+                if self.lancedb.path.trim().is_empty() {
+                    return Err(ConfigError::InvalidField {
+                        field: "memory.vector.lancedb.path",
+                        message: "must not be empty".to_string(),
+                    });
+                }
+            }
+            VectorBackend::Qdrant => {
+                let url = self.qdrant.url.trim();
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    return Err(ConfigError::InvalidField {
+                        field: "memory.vector.qdrant.url",
+                        message: "must use http or https".to_string(),
+                    });
+                }
+                if self.qdrant.collection.trim().is_empty() {
+                    return Err(ConfigError::InvalidField {
+                        field: "memory.vector.qdrant.collection",
+                        message: "must not be empty".to_string(),
+                    });
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Vector memory backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorBackend {
+    /// No vector database (default).
+    #[default]
+    None,
+    /// Local embedded `LanceDB` directory.
+    #[serde(rename = "lancedb")]
+    LanceDb,
+    /// Remote Qdrant server.
+    #[serde(rename = "qdrant")]
+    Qdrant,
+}
+
+/// `LanceDB` adapter settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LanceDbConfig {
+    /// Directory of the embedded index; `~` is expanded at startup.
+    pub path: String,
+}
+
+impl Default for LanceDbConfig {
+    fn default() -> Self {
+        Self {
+            path: "~/.local/share/dutch/memory.lance".to_string(),
+        }
+    }
+}
+
+/// Qdrant adapter settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct QdrantConfig {
+    /// Base URL of the Qdrant REST API.
+    pub url: String,
+    /// Collection name.
+    pub collection: String,
+    /// API key; may use the `env:VAR` prefix.
+    pub api_key: Option<String>,
+}
+
+impl Default for QdrantConfig {
+    fn default() -> Self {
+        Self {
+            url: "http://127.0.0.1:6333".to_string(),
+            collection: "dutch_knowledge".to_string(),
+            api_key: None,
+        }
+    }
 }
 
 /// Declarative security hooks.

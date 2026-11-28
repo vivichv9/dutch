@@ -201,6 +201,32 @@ dutch-cli       <- единственный bin, связывает осталь
   - `annotations.readOnlyHint = true` маппится в `ToolKind::Read`, иначе
     `ToolKind::Execute` (Plan пропускает только read-only MCP).
 
+### 5.5 Контракты M5
+
+- `dutch-config`:
+  - `CompactionConfig` получил необязательный `compaction_model`;
+  - `VectorConfig` содержит `enabled`, `backend` (`none`/`lancedb`/`qdrant`),
+    `embedding_model`, `top_k`, `lancedb.path` и `qdrant.{url,collection,api_key}`;
+  - `VectorConfig::validate()` разрешает `enabled = true` только с явным
+    backend и валидным URL/путём.
+- `dutch-memory`:
+  - `estimate_tokens` / `ContextUsage` — детерминированная оценка токенов и
+    триггер `trigger_ratio`;
+  - `ContextCompactor` хранит `protected_prefix` (system prompt + AGENTS.md)
+    и последние `keep_recent_turns` дословно; старые турны заменяются
+    `CheckpointSummary` (goal/changed_files/decisions/remaining_steps/
+    known_errors);
+  - стратегия `Auto` сначала вызывает `CompactGateway::compact()`
+    (`LlmGatewayClient::compact`), при ошибке или неуменьшении токенов
+    fallback на локальный checkpoint;
+  - `VectorMemoryPort`: `NoopMemoryPort` (по умолчанию, 0 I/O),
+    `LanceDbMemory` (локальный JSONL-индекс с cosine-поиском, каталог
+    `memory.lance/workspaces/<workspace_hash>/records.jsonl`) и
+    `QdrantMemory` (REST: create collection → upsert points → search с
+    payload-фильтром `workspace_hash`);
+  - `build_vector_memory` валидирует конфиг, разрешает `env:` для Qdrant и
+    требует `EmbeddingGateway` только при включённом backend.
+
 ## 6. Тесты
 
 - Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:
