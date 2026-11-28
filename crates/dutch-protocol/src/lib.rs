@@ -1,14 +1,21 @@
-//! `SQ/EQ` types, `JSON-RPC` 2.0 DTOs and identifiers for the Dutch coding agent.
+//! Strictly typed SQ/EQ protocol contracts and JSON-RPC 2.0 DTOs for Dutch.
 //!
-//! Milestone M0 placeholder: the public API is introduced in the corresponding
-//! implementation milestone of TZ-0001.
+//! This crate intentionally has no filesystem, network or async-runtime
+//! dependencies. It defines the data exchanged between the TUI/CLI frontends and
+//! the core engine.
 
 #![cfg_attr(test, allow(clippy::todo))]
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke_test() {
-        // Ensures the crate compiles and the test harness is wired up.
-    }
-}
+mod error;
+mod event;
+mod ids;
+mod jsonrpc;
+mod runtime;
+mod submission;
+
+pub use error::ProtocolError;
+pub use event::AgentEvent;
+pub use ids::{AgentId, CallId, SessionId};
+pub use jsonrpc::{JsonRpcError, JsonRpcId, JsonRpcRequest, JsonRpcResponse, JsonRpcVersion};
+pub use runtime::{AgentRuntimeKind, ExecutionMode};
+pub use submission::Submission;

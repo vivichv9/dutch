@@ -35,6 +35,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     "OpenSSL",
+    "MPL-2.0",
 ]
 
 [bans]
@@ -42,6 +43,7 @@ allow = [
 # dependencies (windows-sys, etc.) legitimately pin different versions.
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 
 # Zero-Telemetry policy (REQ-09). The list intentionally covers the popular
