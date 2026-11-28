@@ -95,6 +95,12 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         description: "show audit log path",
         args_hint: "",
     },
+    SlashCommand {
+        name: "/quit",
+        aliases: &["/exit"],
+        description: "quit the TUI",
+        args_hint: "",
+    },
 ];
 
 /// Returns commands whose canonical name or alias starts with `input`.

@@ -191,10 +191,8 @@ impl TuiApp {
                 if self.completion_active() {
                     self.completions.clear();
                     self.completion_index = 0;
-                    Vec::new()
-                } else {
-                    vec![TuiAction::Quit]
                 }
+                Vec::new()
             }
             KeyCode::Char(character) => {
                 if !control {
@@ -401,6 +399,7 @@ impl TuiApp {
             "/skills" => vec![TuiAction::ShowSkills],
             "/agents-md" => vec![TuiAction::ShowAgentsMd],
             "/audit" => vec![TuiAction::ShowAudit],
+            "/quit" => vec![TuiAction::Quit],
             "/help" => {
                 let commands = SLASH_COMMANDS
                     .iter()

@@ -131,6 +131,8 @@ fn slash_commands_are_parsed() {
         ("/agents-md", TuiAction::ShowAgentsMd),
         ("/agents_md", TuiAction::ShowAgentsMd),
         ("/audit", TuiAction::ShowAudit),
+        ("/quit", TuiAction::Quit),
+        ("/exit", TuiAction::Quit),
     ] {
         app.input = command.to_string();
         assert_eq!(app.handle_event(enter()), vec![expected.clone()]);
@@ -142,7 +144,7 @@ fn slash_completion_filters_commands_by_prefix() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
 
     typed(&mut app, "/");
-    assert_eq!(app.completions.len(), 9);
+    assert_eq!(app.completions.len(), 10);
 
     typed(&mut app, "m");
     assert_eq!(completion_labels(&app), vec!["/mode", "/model", "/mcp"]);
@@ -312,7 +314,7 @@ fn slash_completion_enter_completes_prefix_but_submits_exact_command() {
 }
 
 #[test]
-fn slash_completion_escape_closes_popup_before_quit() {
+fn slash_completion_escape_closes_popup_without_quitting() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
     typed(&mut app, "/m");
 
@@ -321,7 +323,8 @@ fn slash_completion_escape_closes_popup_before_quit() {
     assert!(!app.completion_active());
     assert_eq!(app.input, "/m");
 
-    assert_eq!(app.handle_event(key(KeyCode::Esc)), vec![TuiAction::Quit]);
+    assert!(app.handle_event(key(KeyCode::Esc)).is_empty());
+    assert!(!app.quit);
 }
 
 #[test]
@@ -352,6 +355,7 @@ fn help_lists_all_registered_commands() {
     assert!(notice.contains("/model"));
     assert!(notice.contains("/agents-md"));
     assert!(notice.contains("/help"));
+    assert!(notice.contains("/quit"));
 }
 
 #[test]
@@ -463,7 +467,15 @@ fn markdown_and_diff_rendering() {
 }
 
 #[test]
-fn escape_quits() {
+fn escape_does_not_quit_the_agent() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
-    assert_eq!(app.handle_event(key(KeyCode::Esc)), vec![TuiAction::Quit]);
+    assert!(app.handle_event(key(KeyCode::Esc)).is_empty());
+    assert!(!app.quit);
+}
+
+#[test]
+fn quit_command_exits_the_agent() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "/quit");
+    assert_eq!(app.handle_event(enter()), vec![TuiAction::Quit]);
 }
