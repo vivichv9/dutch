@@ -10,5 +10,23 @@ readme.workspace = true
 publish.workspace = true
 description = "Turn engine, subagent pool, budgets and cancellation for Dutch."
 
+[dependencies]
+async-trait = { workspace = true }
+dutch-config = { workspace = true }
+dutch-gateway = { workspace = true }
+dutch-memory = { workspace = true }
+dutch-protocol = { workspace = true }
+dutch-tools = { workspace = true }
+futures = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+dutch-policy = { workspace = true }
+dutch-prompt-guard = { workspace = true }
+dutch-sandbox = { workspace = true }
+tempfile = { workspace = true }
+
 [lints]
 workspace = true
