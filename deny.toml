@@ -1,0 +1,86 @@
+# cargo-deny configuration for Dutch (TZ-0001, M0.2).
+#
+# Goals:
+#   * keep the dependency graph free of telemetry and crash-reporting crates;
+#   * fail on RustSec advisories, unmaintained and yanked crates;
+#   * restrict dependencies to permissive licenses;
+#   * forbid unknown registries and git dependencies.
+
+[graph]
+# Dutch MVP targets macOS on Apple Silicon and Intel.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "OpenSSL",
+]
+
+[bans]
+# Duplicate versions are reported but do not fail the build: some transitive
+# dependencies (windows-sys, etc.) legitimately pin different versions.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+# Zero-Telemetry policy (REQ-09). The list intentionally covers the popular
+# SDK families and their transport crates.
+deny = [
+    { crate = "sentry", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-core", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-types", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-backtrace", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-contexts", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-debug-images", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-panic", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "sentry-tracing", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry_sdk", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-otlp", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-http", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-jaeger", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-zipkin", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-prometheus", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-datadog", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "opentelemetry-semantic-conventions", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "tracing-opentelemetry", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "posthog-rs", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "posthog", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "segment", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "segment-analytics", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "segment-http-client", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "bugsnag", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "rollbar", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "datadog", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "ddtrace", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "amplitude", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "mixpanel", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "heap", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "hotsh", reason = "zero-telemetry policy (REQ-09)" },
+    { crate = "analytics", reason = "zero-telemetry policy (REQ-09)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
