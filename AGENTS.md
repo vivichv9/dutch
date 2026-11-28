@@ -275,7 +275,8 @@ dutch-cli       <- единственный bin, связывает осталь
     `Ctrl+D` или `/quit`);
   - `/model` получает `ModelOption` из каталога gateway через
     `AgentRuntime::model_options`; `↑`/`↓` и `Enter` выбирают модель,
-    `Tab` подставляет id в команду.
+    `Tab` подставляет id в команду;
+  - `render_input` выделяет поле ввода тёмным фоном и левой cyan-границей.
 - `dutch-cli`:
   - clap-флаги `--runtime`, `--orchestrator`, `--mode`,
     `--dangerously-skip-permissions`, `--model`, `--trust`;

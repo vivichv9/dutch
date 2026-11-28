@@ -17,6 +17,7 @@ use crate::model::{
 };
 
 const MAX_VISIBLE_COMPLETIONS: usize = 6;
+const INPUT_BACKGROUND: Color = Color::Rgb(30, 34, 44);
 
 /// Interactive TUI application state.
 #[derive(Debug, Clone)]
@@ -570,15 +571,24 @@ impl TuiApp {
         if self.input.is_empty() {
             spans.push(Span::styled(
                 "Type a message or / for commands",
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(Color::Gray),
             ));
         } else {
             spans.push(Span::styled(
                 self.input.clone(),
-                Style::default().fg(Color::LightBlue),
+                Style::default().fg(Color::White),
             ));
         }
-        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        frame.render_widget(
+            Paragraph::new(Line::from(spans))
+                .style(Style::default().bg(INPUT_BACKGROUND))
+                .block(
+                    Block::default()
+                        .borders(Borders::LEFT)
+                        .border_style(Style::default().fg(Color::Cyan)),
+                ),
+            area,
+        );
     }
 
     fn completion_window(&self, max_rows: usize) -> (usize, &[Completion]) {

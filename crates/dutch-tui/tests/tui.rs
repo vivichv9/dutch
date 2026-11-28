@@ -8,6 +8,7 @@ use dutch_tui::{
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::style::Color;
 use serde_json::json;
 
 fn status(runtime: AgentRuntimeKind) -> SessionStatus {
@@ -478,4 +479,21 @@ fn quit_command_exits_the_agent() {
     let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
     typed(&mut app, "/quit");
     assert_eq!(app.handle_event(enter()), vec![TuiAction::Quit]);
+}
+
+#[test]
+fn input_line_has_subtle_background_highlight() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "hello");
+
+    let backend = TestBackend::new(40, 10);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal.draw(|frame| app.render(frame)).expect("draw");
+    let buffer = terminal.backend().buffer();
+
+    let input_row = 8;
+    assert_eq!(buffer[(1, input_row)].bg, Color::Rgb(30, 34, 44));
+    assert_eq!(buffer[(1, input_row)].fg, Color::Cyan);
+    assert_eq!(buffer[(3, input_row)].fg, Color::White);
+    assert_eq!(buffer[(1, 9)].bg, Color::Cyan);
 }

@@ -410,7 +410,8 @@ TUI построен на ratatui 0.30 + crossterm:
 - `/model` показывает каталог доступных моделей из `gateway.catalog`:
   `↑`/`↓` выбирают модель, `Enter` применяет её, `Tab` подставляет id;
 - `Esc` закрывает только диалоги (approval, список команд/моделей) и не
-  завершает агент; выход — `Ctrl+C`, `Ctrl+D` или `/quit` (`/exit`).
+  завершает агент; выход — `Ctrl+C`, `Ctrl+D` или `/quit` (`/exit`);
+- поле ввода выделено ненавязчивым тёмным фоном и левой cyan-границей.
 
 `dutch exec --json` возвращает JSON с `runtime`, `mode`, `model`, `text` и
 `events` (single) либо `tasks` и `routing` (orchestrator).
