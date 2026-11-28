@@ -162,6 +162,10 @@ pub enum LineKind {
     Assistant,
     /// Tool activity.
     Tool,
+    /// Tool output sub-block line.
+    ToolOutput,
+    /// Tool output truncation notice.
+    ToolSummary,
     /// System notice.
     System,
     /// Error message.

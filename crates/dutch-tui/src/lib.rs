@@ -11,6 +11,7 @@ mod error;
 mod markdown;
 mod model;
 mod terminal;
+mod tool_output;
 
 pub use app::TuiApp;
 pub use commands::{SLASH_COMMANDS, SlashCommand, complete_slash_commands};

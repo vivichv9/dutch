@@ -1,5 +1,8 @@
 //! Pure TUI state machine; rendering is separated from terminal I/O.
 
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use dutch_protocol::{AgentEvent, AgentRuntimeKind, CallId, ExecutionMode};
 use ratatui::Frame;
@@ -15,9 +18,12 @@ use crate::model::{
     ApprovalRequest, ChatLine, Completion, CompletionKind, DiffView, LineKind, ModelOption,
     SessionStatus, SubagentNode, TuiAction, TuiEvent,
 };
+use crate::tool_output::{format_tool_arguments, format_tool_output};
 
 const MAX_VISIBLE_COMPLETIONS: usize = 6;
+const MAX_TOOL_OUTPUT_LINES: usize = 5;
 const INPUT_BACKGROUND: Color = Color::Rgb(30, 34, 44);
+const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /// Interactive TUI application state.
 #[derive(Debug, Clone)]
@@ -52,6 +58,10 @@ pub struct TuiApp {
     pub last_submission: Option<String>,
     /// Quit flag.
     pub quit: bool,
+    /// When the current job started, if any.
+    working_since: Option<Instant>,
+    /// Tool calls that have started but not finished.
+    pending_tools: HashSet<CallId>,
 }
 
 impl TuiApp {
@@ -74,6 +84,8 @@ impl TuiApp {
             show_diff: false,
             last_submission: None,
             quit: false,
+            working_since: None,
+            pending_tools: HashSet::new(),
         }
     }
 
@@ -83,6 +95,51 @@ impl TuiApp {
             text: text.into(),
             kind,
         });
+        self.scroll = 0;
+    }
+
+    /// Whether the agent is processing a job.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        self.working_since.is_some()
+    }
+
+    /// Live working label, e.g. `⠋ Working (3s)`.
+    #[must_use]
+    pub fn working_label(&self) -> Option<String> {
+        self.working_since.map(|start| {
+            let elapsed = start.elapsed();
+            format!(
+                "{} Working ({}s)",
+                spinner_frame(elapsed),
+                elapsed.as_secs()
+            )
+        })
+    }
+
+    fn start_working(&mut self) {
+        if self.working_since.is_none() {
+            self.working_since = Some(Instant::now());
+        }
+    }
+
+    fn stop_working(&mut self) {
+        self.working_since = None;
+    }
+
+    fn push_tool_output(&mut self, output: &Value) {
+        let lines = format_tool_output(output);
+        if lines.is_empty() {
+            self.push_line(LineKind::ToolOutput, "(no output)");
+            return;
+        }
+        for line in lines.iter().take(MAX_TOOL_OUTPUT_LINES) {
+            self.push_line(LineKind::ToolOutput, line.clone());
+        }
+        if lines.len() > MAX_TOOL_OUTPUT_LINES {
+            let more = lines.len() - MAX_TOOL_OUTPUT_LINES;
+            self.push_line(LineKind::ToolSummary, format!("{more} more"));
+        }
     }
 
     /// Handles one event and returns actions for the runtime.
@@ -100,6 +157,7 @@ impl TuiApp {
                 Vec::new()
             }
             TuiEvent::Approval(approval) => {
+                self.stop_working();
                 self.approval = Some(approval);
                 Vec::new()
             }
@@ -168,7 +226,7 @@ impl TuiApp {
                 if self.completion_active() {
                     self.move_completion(false);
                 } else {
-                    self.scroll = self.scroll.saturating_sub(1);
+                    self.scroll = self.scroll.saturating_add(1);
                 }
                 Vec::new()
             }
@@ -176,16 +234,16 @@ impl TuiApp {
                 if self.completion_active() {
                     self.move_completion(true);
                 } else {
-                    self.scroll = self.scroll.saturating_add(1);
+                    self.scroll = self.scroll.saturating_sub(1);
                 }
                 Vec::new()
             }
             KeyCode::PageUp => {
-                self.scroll = self.scroll.saturating_sub(10);
+                self.scroll = self.scroll.saturating_add(10);
                 Vec::new()
             }
             KeyCode::PageDown => {
-                self.scroll = self.scroll.saturating_add(10);
+                self.scroll = self.scroll.saturating_sub(10);
                 Vec::new()
             }
             KeyCode::Esc => {
@@ -211,6 +269,7 @@ impl TuiApp {
             KeyCode::Char('y' | 'Y') => {
                 self.approval = None;
                 self.show_diff = false;
+                self.start_working();
                 vec![TuiAction::Approve {
                     call_id,
                     approved: true,
@@ -346,6 +405,7 @@ impl TuiApp {
             self.push_line(LineKind::User, text.clone());
             self.last_submission = Some(text.clone());
             self.scroll = 0;
+            self.start_working();
             vec![TuiAction::Submit(text)]
         }
     }
@@ -421,15 +481,29 @@ impl TuiApp {
                 self.status.mode = mode;
             }
             AgentEvent::AgentMessageDelta { delta, .. } => {
+                self.start_working();
                 self.stream.push_str(&delta);
             }
             AgentEvent::ToolCallStarted {
-                tool, arguments, ..
+                call_id,
+                tool,
+                arguments,
+                ..
             } => {
-                self.push_line(LineKind::Tool, format!("→ {tool} {arguments}"));
+                self.start_working();
+                self.pending_tools.insert(call_id);
+                self.push_line(
+                    LineKind::Tool,
+                    format!("→ {tool} {}", format_tool_arguments(&arguments)),
+                );
             }
-            AgentEvent::ToolCallFinished { output, .. } => {
-                self.push_line(LineKind::Tool, format!("← {output}"));
+            AgentEvent::ToolCallFinished {
+                call_id, output, ..
+            } => {
+                if !self.pending_tools.remove(&call_id) {
+                    self.push_line(LineKind::Tool, "← tool output");
+                }
+                self.push_tool_output(&output);
             }
             AgentEvent::ApprovalRequested {
                 call_id,
@@ -438,6 +512,7 @@ impl TuiApp {
                 prompt_warning,
                 ..
             } => {
+                self.stop_working();
                 let diff = if tool == "apply_patch" {
                     arguments
                         .get("patch")
@@ -455,6 +530,8 @@ impl TuiApp {
                 });
             }
             AgentEvent::TurnCompleted { .. } => {
+                self.stop_working();
+                self.pending_tools.clear();
                 if !self.stream.trim().is_empty() {
                     let text = std::mem::take(&mut self.stream);
                     self.push_line(LineKind::Assistant, text);
@@ -462,6 +539,8 @@ impl TuiApp {
                 self.stream.clear();
             }
             AgentEvent::Error { message, .. } => {
+                self.stop_working();
+                self.pending_tools.clear();
                 self.stream.clear();
                 self.push_line(LineKind::Error, message);
             }
@@ -472,7 +551,8 @@ impl TuiApp {
     /// Renders the whole UI.
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        let max_rows = usize::from(area.height.saturating_sub(7));
+        let working_height = u16::from(self.working_since.is_some());
+        let max_rows = usize::from(area.height.saturating_sub(7 + working_height));
         let rows = if self.approval.is_some() {
             0
         } else {
@@ -485,6 +565,7 @@ impl TuiApp {
         };
         let chunks = Layout::vertical([
             Constraint::Min(3),
+            Constraint::Length(working_height),
             Constraint::Length(completion_height),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -501,11 +582,14 @@ impl TuiApp {
             self.render_transcript(frame, chunks[0]);
         }
 
-        if completion_height > 0 {
-            self.render_completions(frame, chunks[1]);
+        if working_height > 0 {
+            self.render_working(frame, chunks[1]);
         }
-        self.render_input(frame, chunks[2]);
-        self.render_status(frame, chunks[3]);
+        if completion_height > 0 {
+            self.render_completions(frame, chunks[2]);
+        }
+        self.render_input(frame, chunks[3]);
+        self.render_status(frame, chunks[4]);
         if self.approval.is_some() {
             self.render_approval(frame);
         }
@@ -513,11 +597,34 @@ impl TuiApp {
 
     fn render_transcript(&self, frame: &mut Frame, area: Rect) {
         let lines = self.transcript_lines();
+        let inner_width = usize::from(area.width.saturating_sub(2));
+        let inner_height = usize::from(area.height.saturating_sub(2));
+        let content_height: usize = lines
+            .iter()
+            .map(|line| wrapped_line_count(line, inner_width))
+            .sum();
+        let max_scroll = content_height.saturating_sub(inner_height);
+        let top = max_scroll.saturating_sub(usize::from(self.scroll));
         frame.render_widget(
             Paragraph::new(lines)
                 .block(Block::default().borders(Borders::ALL).title(" Dutch "))
                 .wrap(Wrap { trim: false })
-                .scroll((self.scroll, 0)),
+                .scroll((u16::try_from(top).unwrap_or(u16::MAX), 0)),
+            area,
+        );
+    }
+
+    fn render_working(&self, frame: &mut Frame, area: Rect) {
+        let Some(label) = self.working_label() else {
+            return;
+        };
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                label,
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )),
             area,
         );
     }
@@ -541,6 +648,14 @@ impl TuiApp {
                 LineKind::Tool => lines.push(Line::styled(
                     format!("  {}", entry.text),
                     Style::default().fg(Color::Cyan),
+                )),
+                LineKind::ToolOutput => lines.push(Line::styled(
+                    format!("  │ {}", entry.text),
+                    Style::default().fg(Color::Gray),
+                )),
+                LineKind::ToolSummary => lines.push(Line::styled(
+                    format!("  └ {}", entry.text),
+                    Style::default().fg(Color::DarkGray),
                 )),
                 LineKind::System => lines.push(Line::styled(
                     format!("  {}", entry.text),
@@ -786,6 +901,16 @@ fn parse_mode(value: &str) -> Option<ExecutionMode> {
         "skip_permission" | "skip" => Some(ExecutionMode::SkipPermission),
         _ => None,
     }
+}
+
+fn spinner_frame(elapsed: Duration) -> char {
+    let frames = u128::try_from(SPINNER.len()).unwrap_or(1);
+    let index = (elapsed.as_millis() / 125) % frames;
+    SPINNER[usize::try_from(index).unwrap_or(0)]
+}
+
+fn wrapped_line_count(line: &Line<'_>, width: usize) -> usize {
+    line.width().max(1).div_ceil(width.max(1))
 }
 
 fn flatten_subagents(nodes: &[SubagentNode], depth: usize, lines: &mut Vec<Line<'static>>) {

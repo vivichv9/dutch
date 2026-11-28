@@ -3,13 +3,13 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode};
 use dutch_tui::{
-    ApprovalRequest, DiffView, MemoryStatus, ModelOption, SessionStatus, SubagentNode, TuiAction,
-    TuiApp, TuiEvent, render_diff, render_markdown,
+    ApprovalRequest, DiffView, LineKind, MemoryStatus, ModelOption, SessionStatus, SubagentNode,
+    TuiAction, TuiApp, TuiEvent, render_diff, render_markdown,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn status(runtime: AgentRuntimeKind) -> SessionStatus {
     SessionStatus {
@@ -496,4 +496,143 @@ fn input_line_has_subtle_background_highlight() {
     assert_eq!(buffer[(1, input_row)].fg, Color::Cyan);
     assert_eq!(buffer[(3, input_row)].fg, Color::White);
     assert_eq!(buffer[(1, 9)].bg, Color::Cyan);
+}
+
+#[test]
+fn tool_output_renders_first_lines_and_more_count() {
+    let agent_id = AgentId::new();
+    let call_id = CallId::new();
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+
+    app.handle_event(TuiEvent::Core(AgentEvent::ToolCallStarted {
+        agent_id,
+        call_id: call_id.clone(),
+        tool: "list_dir".to_string(),
+        arguments: json!({ "path": "." }),
+    }));
+
+    let entries: Vec<Value> = (0..10)
+        .map(|index| {
+            json!({
+                "name": format!("file{index}.rs"),
+                "path": format!("file{index}.rs"),
+                "is_dir": false,
+            })
+        })
+        .collect();
+    app.handle_event(TuiEvent::Core(AgentEvent::ToolCallFinished {
+        agent_id,
+        call_id,
+        output: Value::Array(entries),
+    }));
+
+    let texts: Vec<&str> = app
+        .transcript
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(texts[0], "→ list_dir {\"path\":\".\"}");
+    assert_eq!(
+        &texts[1..6],
+        &["file0.rs", "file1.rs", "file2.rs", "file3.rs", "file4.rs",]
+    );
+    assert_eq!(texts[6], "5 more");
+    assert_eq!(app.transcript.len(), 7);
+
+    let screen = render(&mut app, 80, 20);
+    assert!(screen.contains("│ file0.rs"));
+    assert!(screen.contains("└ 5 more"));
+}
+
+#[test]
+fn tool_output_handles_shell_exec_object() {
+    let agent_id = AgentId::new();
+    let call_id = CallId::new();
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    app.handle_event(TuiEvent::Core(AgentEvent::ToolCallStarted {
+        agent_id,
+        call_id: call_id.clone(),
+        tool: "shell_exec".to_string(),
+        arguments: json!({ "cmd": "printf 'a\\nb\\nc\\nd\\ne\\nf'" }),
+    }));
+    app.handle_event(TuiEvent::Core(AgentEvent::ToolCallFinished {
+        agent_id,
+        call_id,
+        output: json!({
+            "stdout": "a\nb\nc\nd\ne\nf",
+            "stderr": "",
+            "exit_code": 0,
+            "truncated": false
+        }),
+    }));
+
+    let texts: Vec<&str> = app
+        .transcript
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(&texts[1..6], &["a", "b", "c", "d", "e"]);
+    assert_eq!(texts[6], "2 more");
+}
+
+#[test]
+fn working_indicator_tracks_turn_and_approval() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "hello");
+    app.handle_event(enter());
+
+    assert!(app.is_working());
+    let label = app.working_label().expect("working label");
+    assert!(label.contains("Working ("));
+    assert!(label.ends_with("s)"));
+
+    let agent_id = AgentId::new();
+    app.handle_event(TuiEvent::Core(AgentEvent::ToolCallStarted {
+        agent_id,
+        call_id: CallId::new(),
+        tool: "read_file".to_string(),
+        arguments: json!({ "path": "README.md" }),
+    }));
+    assert!(app.is_working());
+
+    app.handle_event(TuiEvent::Core(AgentEvent::TurnCompleted { agent_id }));
+    assert!(!app.is_working());
+
+    typed(&mut app, "again");
+    app.handle_event(enter());
+    assert!(app.is_working());
+    app.handle_event(TuiEvent::Approval(ApprovalRequest {
+        call_id: CallId::new(),
+        tool: "shell_exec".to_string(),
+        arguments: json!({ "cmd": "ls" }),
+        prompt_warning: "wants to execute".to_string(),
+        diff: None,
+    }));
+    assert!(!app.is_working());
+}
+
+#[test]
+fn working_indicator_renders_live_label() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    typed(&mut app, "hello");
+    app.handle_event(enter());
+    let screen = render(&mut app, 80, 10);
+    assert!(screen.contains("Working ("));
+}
+
+#[test]
+fn transcript_follows_latest_output_and_scrolls_up() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    for index in 0..100 {
+        app.push_line(LineKind::Tool, format!("line {index}"));
+    }
+    app.push_line(LineKind::ToolOutput, "latest output");
+
+    let screen = render(&mut app, 40, 10);
+    assert!(screen.contains("latest output"));
+    assert!(!screen.contains("line 0"));
+
+    app.handle_event(key(KeyCode::Up));
+    let screen = render(&mut app, 40, 10);
+    assert!(!screen.contains("latest output"));
 }

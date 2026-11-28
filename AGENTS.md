@@ -276,7 +276,11 @@ dutch-cli       <- единственный bin, связывает осталь
   - `/model` получает `ModelOption` из каталога gateway через
     `AgentRuntime::model_options`; `↑`/`↓` и `Enter` выбирают модель,
     `Tab` подставляет id в команду;
-  - `render_input` выделяет поле ввода тёмным фоном и левой cyan-границей.
+  - `render_input` выделяет поле ввода тёмным фоном и левой cyan-границей;
+  - `working_label`/`is_working` показывают `Working (Ns)` с спиннером, пока
+    выполняется задача; `format_tool_output` формирует подблок из первых
+    5 строк вывода тулзы и `N more`; transcript следует за последним выводом,
+    `↑`/`↓` прокручивают историю.
 - `dutch-cli`:
   - clap-флаги `--runtime`, `--orchestrator`, `--mode`,
     `--dangerously-skip-permissions`, `--model`, `--trust`;
