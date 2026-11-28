@@ -364,6 +364,22 @@ dependencies = [
 [[package]]
 name = "dutch-memory"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "directories",
+ "dutch-config",
+ "dutch-gateway",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "wiremock",
+]
 
 [[package]]
 name = "dutch-orchestrator"

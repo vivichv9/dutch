@@ -16,8 +16,8 @@ Dutch — MVP кодингового агента, который работае
 | M1 | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | выполнена |
 | M2 | LLM Gateway и кастомные HTTP-заголовки | выполнена |
 | M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | выполнена |
-| **M4** | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | **готова к MR** |
-| M5 | Сжатие контекста и опциональная векторная память | не начата |
+| M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | выполнена |
+| **M5** | Сжатие контекста и опциональная векторная память | **готова к MR** |
 | M6 | Ядро Single Mode и мультиагентный оркестратор | не начата |
 | M7 | TUI, CLI и сквозная приёмка MVP | не начата |
 
@@ -122,9 +122,21 @@ enabled = true
 trigger_ratio = 0.80
 keep_recent_turns = 4
 strategy = "auto"          # auto | local_summary
+compaction_model = "gateway/fast-mini"  # опционально, для /responses/compact
 
 [memory.vector]
 enabled = false
+backend = "none"           # none | lancedb | qdrant
+embedding_model = "gateway/text-embedding-3-small"
+top_k = 8
+
+# [memory.vector.lancedb]
+# path = "~/.local/share/dutch/memory.lance"
+
+# [memory.vector.qdrant]
+# url = "https://qdrant.internal:6333"
+# collection = "dutch_knowledge"
+# api_key = "env:QDRANT_API_KEY"
 ```
 
 Схема конфигурации реализована в `dutch-config`; неизвестные поля отклоняются,
@@ -302,6 +314,36 @@ sandbox_profile = "read_only"
 - `annotations.readOnlyHint = true` даёт `ToolKind::Read` (доступен в Plan),
   иначе `ToolKind::Execute`.
 
+## Сжатие контекста и векторная память
+
+`ContextCompactor` включён всегда и следит за заполнением окна модели:
+
+- автоматический триггер при `memory.compaction.trigger_ratio` (по умолчанию
+  `0.80`) и ручной вызов `/compact`;
+- стратегия `auto`: сначала `gateway.compact()` (`/responses/compact`), при
+  ошибке или отсутствии модели — локальная структурированная суммаризация;
+- локальный checkpoint сохраняет цель, изменённые файлы, решения, оставшиеся
+  шаги и известные ошибки сборки;
+- инвариант: system prompt, слои `AGENTS.md` и последние
+  `keep_recent_turns` (по умолчанию 4) никогда не удаляются; компакция не
+  увеличивает число токенов.
+
+Векторная память по умолчанию выключена (`enabled = false`): агент не создаёт
+индексов и не делает сетевых запросов. При включении выбирается один из
+адаптеров `VectorMemoryPort`:
+
+| Адаптер | Хранение | Изоляция |
+| :--- | :--- | :--- |
+| `lancedb` | локальный индекс в `~/.local/share/dutch/memory.lance` | `workspace_hash` |
+| `qdrant` | удалённый Qdrant REST API | `workspace_hash` в payload/filter |
+
+Текст встраивается через `dutch-gateway::embed()` с моделью
+`memory.vector.embedding_model`. Ключ API Qdrant поддерживает префикс `env:`.
+
+В MVP `lancedb` — встроенный dependency-free flat-индекс с контрактом каталога
+`memory.lance`; нативный движок LanceDB подключается Post-MVP без изменения
+порта `VectorMemoryPort`.
+
 ## Разработка
 
 ### Инструменты
@@ -397,6 +439,8 @@ Pipeline GitLab (`.gitlab-ci.yml`):
   сеть запрещена по умолчанию.
 - **Project Trust**: локальные скиллы, MCP и хуки загружаются только в
   доверенных каталогах.
+- **Векторная память**: по умолчанию выключена; при включении записи
+  изолируются по `workspace_hash`, а исходящий трафик ограничен URL Qdrant.
 - **Аудит**: append-only JSONL в
   `~/.local/share/dutch/audit/<date>_<session_id>.jsonl` с маскированием
   секретов.
