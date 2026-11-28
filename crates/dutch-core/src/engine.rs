@@ -10,7 +10,7 @@ use dutch_gateway::{
 use dutch_memory::estimate_messages_tokens;
 use dutch_memory::{CompactionInput, ContextCompactor};
 use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode, SessionId};
-use dutch_tools::{DispatchOutcome, ToolCallRequest, ToolDispatcher};
+use dutch_tools::{DispatchOutcome, ToolApproval, ToolCallRequest, ToolDispatcher};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -43,7 +43,7 @@ pub struct TurnEngineConfig {
     /// Maximum number of model turns.
     pub max_turns: usize,
     /// Token budget for this agent.
-    pub token_budget: usize,
+    pub token_budget: Option<usize>,
 }
 
 impl TurnEngineConfig {
@@ -89,6 +89,39 @@ pub struct TurnOutcome {
     pub tokens_used: u64,
 }
 
+struct InteractiveApproval {
+    events: mpsc::UnboundedSender<AgentEvent>,
+    agent_id: AgentId,
+    decisions: mpsc::UnboundedReceiver<(CallId, bool)>,
+}
+
+#[async_trait::async_trait]
+impl ToolApproval for InteractiveApproval {
+    async fn approve(
+        &mut self,
+        request: &ToolCallRequest,
+        arguments: &Value,
+        warning: String,
+    ) -> bool {
+        let event = AgentEvent::ApprovalRequested {
+            agent_id: self.agent_id,
+            call_id: request.call_id.clone(),
+            tool: request.tool_name.clone(),
+            arguments: arguments.clone(),
+            prompt_warning: warning,
+        };
+        if self.events.send(event).is_err() {
+            return false;
+        }
+        while let Some((id, approved)) = self.decisions.recv().await {
+            if id == request.call_id {
+                return approved;
+            }
+        }
+        false
+    }
+}
+
 /// One agent conversation loop.
 pub struct TurnEngine {
     config: TurnEngineConfig,
@@ -97,6 +130,7 @@ pub struct TurnEngine {
     gateway: Arc<dyn ChatGateway>,
     dispatcher: Arc<ToolDispatcher>,
     events: mpsc::UnboundedSender<AgentEvent>,
+    approval: Option<InteractiveApproval>,
     compactor: Option<ContextCompactor>,
     token: CancellationToken,
     session_started: bool,
@@ -123,6 +157,7 @@ impl TurnEngine {
             gateway,
             dispatcher,
             events,
+            approval: None,
             compactor: None,
             token,
             session_started: false,
@@ -130,6 +165,17 @@ impl TurnEngine {
             tool_calls: 0,
             tokens_used: 0,
         }
+    }
+
+    /// Enables interactive approval of pending calls on this engine.
+    pub fn enable_approvals(&mut self) -> mpsc::UnboundedSender<(CallId, bool)> {
+        let (tx, decisions) = mpsc::unbounded_channel();
+        self.approval = Some(InteractiveApproval {
+            events: self.events.clone(),
+            agent_id: self.config.agent_id,
+            decisions,
+        });
+        tx
     }
 
     /// Attaches a context compactor.
@@ -180,9 +226,7 @@ impl TurnEngine {
     /// Estimated tokens currently used by the protected prefix and history.
     #[must_use]
     pub fn context_tokens(&self) -> usize {
-        let mut all = self.protected_prefix.clone();
-        all.extend(self.history.iter().cloned());
-        estimate_messages_tokens(&all)
+        estimate_messages_tokens(&self.protected_prefix) + estimate_messages_tokens(&self.history)
     }
 
     /// Forces a manual context compaction.
@@ -289,11 +333,10 @@ impl TurnEngine {
             if let Some(usage) = usage {
                 self.tokens_used += u64::from(usage.total_tokens);
             }
-            let budget = u64::try_from(self.config.token_budget).unwrap_or(u64::MAX);
-            if self.tokens_used > budget {
-                return Err(CoreError::TokenBudgetExceeded {
-                    token_budget: self.config.token_budget,
-                });
+            if let Some(token_budget) = self.config.token_budget
+                && self.tokens_used > u64::try_from(token_budget).unwrap_or(u64::MAX)
+            {
+                return Err(CoreError::TokenBudgetExceeded { token_budget });
             }
 
             if pending.is_empty() {
@@ -440,7 +483,7 @@ impl TurnEngine {
             };
             let outcome = tokio::select! {
                 () = self.token.cancelled() => return Err(CoreError::Cancelled),
-                outcome = self.dispatcher.dispatch(request) => outcome?,
+                outcome = self.dispatcher.dispatch_with_approval(request, self.approval.as_mut().map(|a| a as &mut dyn ToolApproval)) => outcome?,
             };
 
             match outcome {

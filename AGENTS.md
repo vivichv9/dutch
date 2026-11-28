@@ -231,7 +231,7 @@ dutch-cli       <- единственный bin, связывает осталь
 
 - `dutch-config`:
   - `ExecutionConfig` получил `max_parallel_subagents` (4),
-    `max_recursion_depth` (2), `max_turns` (32), `token_budget` (200000);
+    `max_recursion_depth` (2), `max_turns` (32), `token_budget` (без ограничения по умолчанию);
   - `Config::validate` требует, чтобы все лимиты были больше нуля.
 - `dutch-core`:
   - `CancellationToken` — иерархическая отмена на `watch`-каналах с прямой
@@ -289,7 +289,7 @@ dutch-cli       <- единственный bin, связывает осталь
   - `RuntimeContext`/`AgentRuntime` собирают gateway, sandbox, hooks, audit,
     skills, MCP-инструменты и `TurnEngine`;
   - интерактивный цикл использует `TuiApp` и worker-канал `Prompt`/`Compact`;
-    approval повторяет промпт в Auto-режиме;
+    ответ на approval передаётся ожидающему вызову по его `call_id`;
   - `--trust` добавляет canonical project root в `trusted_projects.toml` через
     `TrustRegistry::add`/`save` и перезагружает конфиг.
 - `ratatui` обновлён до 0.30 — устранены RUSTSEC-адвайзори в `lru`/`paste`.

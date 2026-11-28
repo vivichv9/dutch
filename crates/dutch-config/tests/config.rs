@@ -336,3 +336,20 @@ fn readme_config_example_deserializes() {
     let config: Config = toml::from_str(block).expect("README config matches Config");
     config.validate().expect("README config is valid");
 }
+
+#[test]
+fn session_token_budget_is_optional_and_positive() {
+    let default: Config = toml::from_str("[execution]").expect("default execution");
+    assert_eq!(default.execution.token_budget, None);
+    let limited: Config = toml::from_str("[execution]\ntoken_budget = 200000").expect("budget");
+    limited.validate().expect("positive budget");
+    assert_eq!(limited.execution.token_budget, Some(200_000));
+    let zero: Config = toml::from_str("[execution]\ntoken_budget = 0").expect("zero");
+    assert!(matches!(
+        zero.validate(),
+        Err(ConfigError::InvalidField {
+            field: "execution.token_budget",
+            ..
+        })
+    ));
+}

@@ -15,7 +15,9 @@ mod registry;
 mod tools;
 
 pub use context::ToolContext;
-pub use dispatcher::{DispatchOutcome, DispatcherConfig, ToolCallRequest, ToolDispatcher};
+pub use dispatcher::{
+    DispatchOutcome, DispatcherConfig, ToolApproval, ToolCallRequest, ToolDispatcher,
+};
 pub use dutch_policy::{ToolDescriptor, ToolKind};
 pub use error::ToolError;
 pub use mcp::McpToolAdapter;

@@ -169,7 +169,6 @@ impl Config {
                 self.execution.max_recursion_depth,
             ),
             ("execution.max_turns", self.execution.max_turns),
-            ("execution.token_budget", self.execution.token_budget),
         ] {
             if value == 0 {
                 return Err(ConfigError::InvalidField {
@@ -177,6 +176,12 @@ impl Config {
                     message: "must be greater than zero".to_string(),
                 });
             }
+        }
+        if self.execution.token_budget == Some(0) {
+            return Err(ConfigError::InvalidField {
+                field: "execution.token_budget",
+                message: "must be greater than zero".to_string(),
+            });
         }
         Ok(())
     }
@@ -192,7 +197,7 @@ pub const DEFAULT_MAX_RECURSION_DEPTH: usize = 2;
 pub const DEFAULT_MAX_TURNS: usize = 32;
 
 /// Default token budget per agent, in tokens.
-pub const DEFAULT_TOKEN_BUDGET: usize = 200_000;
+pub const DEFAULT_TOKEN_BUDGET: Option<usize> = None;
 
 /// Execution defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -210,8 +215,8 @@ pub struct ExecutionConfig {
     pub max_recursion_depth: usize,
     /// Maximum number of model turns per agent.
     pub max_turns: usize,
-    /// Token budget per agent.
-    pub token_budget: usize,
+    /// Optional cumulative token limit per agent. Omission means unlimited.
+    pub token_budget: Option<usize>,
 }
 
 impl Default for ExecutionConfig {

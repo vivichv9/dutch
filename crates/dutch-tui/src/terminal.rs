@@ -4,7 +4,7 @@ use std::io::{self, Stdout};
 use std::time::Duration;
 
 use crossterm::cursor::Show;
-use crossterm::event::{Event, poll, read};
+use crossterm::event::{DisableMouseCapture, EnableMouseCapture, Event, poll, read};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -29,10 +29,12 @@ impl TuiTerminal {
     /// Returns an error when the terminal cannot be initialized.
     pub fn new() -> Result<Self, TuiError> {
         enable_raw_mode()?;
-        execute!(io::stdout(), EnterAlternateScreen)?;
-        let backend = CrosstermBackend::new(io::stdout());
-        let terminal = Terminal::new(backend)?;
-        Ok(Self { terminal })
+        let result = execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)
+            .and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
+        if result.is_err() {
+            let _ = restore_terminal();
+        }
+        Ok(Self { terminal: result? })
     }
 
     /// Draws the application.
@@ -53,10 +55,20 @@ impl TuiTerminal {
     ///
     /// Returns an error when the terminal cannot be restored.
     pub fn restore(&mut self) -> Result<(), TuiError> {
-        disable_raw_mode()?;
-        execute!(io::stdout(), LeaveAlternateScreen, Show)?;
+        restore_terminal()?;
         Ok(())
     }
+}
+
+fn restore_terminal() -> io::Result<()> {
+    let screen = execute!(
+        io::stdout(),
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        Show
+    );
+    let raw = disable_raw_mode();
+    screen.and(raw)
 }
 
 impl Drop for TuiTerminal {
@@ -70,8 +82,7 @@ impl Drop for TuiTerminal {
 pub fn install_panic_hook() {
     let original = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+        let _ = restore_terminal();
         original(info);
     }));
 }
@@ -88,6 +99,7 @@ pub fn poll_event(timeout: Duration) -> Result<Option<TuiEvent>, TuiError> {
     match read()? {
         Event::Key(key) => Ok(Some(TuiEvent::Key(key))),
         Event::Paste(text) => Ok(Some(TuiEvent::Paste(text))),
-        Event::Resize(_, _) | Event::Mouse(_) | Event::FocusGained | Event::FocusLost => Ok(None),
+        Event::Mouse(mouse) => Ok(Some(TuiEvent::Mouse(mouse))),
+        Event::Resize(_, _) | Event::FocusGained | Event::FocusLost => Ok(None),
     }
 }
