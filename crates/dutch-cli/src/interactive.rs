@@ -90,6 +90,7 @@ pub async fn run_interactive(context: RuntimeContext, options: InteractiveOption
     let model = runtime.resolve_model(options.model.as_deref());
     let status = runtime.status(&model, options.mode);
     let mut app = TuiApp::new(status);
+    app.set_available_models(runtime.model_options());
     let mut terminal = TuiTerminal::new()?;
 
     let (events_tx, mut events_rx) = mpsc::unbounded_channel::<AgentEvent>();

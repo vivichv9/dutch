@@ -267,7 +267,20 @@ dutch-cli       <- единственный bin, связывает осталь
     approval, subagents, notice, diff;
   - `TuiTerminal` включает raw mode + alternate screen и восстанавливает их в
     `Drop`; `install_panic_hook` делает то же самое при панике;
-  - `render_markdown`/`render_diff` — стриминг Markdown/кода и unified diff.
+  - `render_markdown`/`render_diff` — стриминг Markdown/кода и unified diff;
+  - `SlashCommand`/`SLASH_COMMANDS` — единый реестр слэш-команд;
+    `complete_slash_commands` фильтрует по префиксу (case-insensitive), TUI
+    показывает список над вводом: `↑`/`↓` — выбор, `Tab`/`Enter` — принять,
+    `Esc` — закрыть список/диалог (не завершает агент; выход — `Ctrl+C`,
+    `Ctrl+D` или `/quit`);
+  - `/model` получает `ModelOption` из каталога gateway через
+    `AgentRuntime::model_options`; `↑`/`↓` и `Enter` выбирают модель,
+    `Tab` подставляет id в команду;
+  - `render_input` выделяет поле ввода тёмным фоном и левой cyan-границей;
+  - `working_label`/`is_working` показывают `Working (Ns)` с спиннером, пока
+    выполняется задача; `format_tool_output` формирует подблок из первых
+    5 строк вывода тулзы и `N more`; transcript следует за последним выводом,
+    `↑`/`↓` прокручивают историю.
 - `dutch-cli`:
   - clap-флаги `--runtime`, `--orchestrator`, `--mode`,
     `--dangerously-skip-permissions`, `--model`, `--trust`;

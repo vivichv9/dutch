@@ -6,16 +6,19 @@
 #![cfg_attr(test, allow(clippy::todo))]
 
 mod app;
+mod commands;
 mod error;
 mod markdown;
 mod model;
 mod terminal;
+mod tool_output;
 
 pub use app::TuiApp;
+pub use commands::{SLASH_COMMANDS, SlashCommand, complete_slash_commands};
 pub use error::TuiError;
 pub use markdown::{render_diff, render_markdown};
 pub use model::{
-    ApprovalRequest, ChatLine, DiffView, LineKind, MemoryStatus, SessionStatus, SubagentNode,
-    TuiAction, TuiEvent,
+    ApprovalRequest, ChatLine, Completion, CompletionKind, DiffView, LineKind, MemoryStatus,
+    ModelOption, SessionStatus, SubagentNode, TuiAction, TuiEvent,
 };
 pub use terminal::{TuiTerminal, install_panic_hook, poll_event};
