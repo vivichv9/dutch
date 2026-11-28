@@ -97,6 +97,7 @@ base64 = "0.22"
 eventsource-stream = "0.2"
 petgraph = "0.8"
 directories = "6.0"
+yaml-rust2 = "0.10"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

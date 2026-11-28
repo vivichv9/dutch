@@ -1,14 +1,23 @@
 //! Configuration loading, Global/Local TOML merge and Project Trust for Dutch.
 //!
-//! Milestone M0 placeholder: the public API is introduced in the corresponding
-//! implementation milestone of TZ-0001.
+//! The loader merges `~/.config/dutch/config.toml` with the project-local
+//! `.dutch/config.toml`. Local configuration may refine safe settings but can
+//! never weaken the security policy: it cannot enable `skip_permission`,
+//! override the gateway base URL, add authorization headers or shadow global
+//! deny hooks.
 
 #![cfg_attr(test, allow(clippy::todo))]
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke_test() {
-        // Ensures the crate compiles and the test harness is wired up.
-    }
-}
+mod error;
+mod loader;
+mod model;
+mod trust;
+
+pub use error::ConfigError;
+pub use loader::{ConfigLoader, ConfigPaths, DUTCH_PROJECT_DIR, LoadedConfig};
+pub use model::{
+    CompactionConfig, CompactionStrategy, Config, CostClass, DEFAULT_AGENTS_MD_MAX_BYTES,
+    ExecutionConfig, GatewayConfig, GatewayProtocol, HookDecision, HookRule, HooksConfig,
+    MemoryConfig, ModelCatalogEntry, ProviderConfig, VectorConfig,
+};
+pub use trust::{ProjectTrustState, TrustRegistry, TrustRegistryFile, TrustedProject};
