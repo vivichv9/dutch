@@ -1,14 +1,21 @@
 //! Interactive terminal UI for the Dutch coding agent.
 //!
-//! Milestone M0 placeholder: the public API is introduced in the corresponding
-//! implementation milestone of TZ-0001.
+//! The state machine and renderer are pure and tested with ratatui's
+//! `TestBackend`; terminal I/O is isolated in [`TuiTerminal`].
 
 #![cfg_attr(test, allow(clippy::todo))]
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke_test() {
-        // Ensures the crate compiles and the test harness is wired up.
-    }
-}
+mod app;
+mod error;
+mod markdown;
+mod model;
+mod terminal;
+
+pub use app::TuiApp;
+pub use error::TuiError;
+pub use markdown::{render_diff, render_markdown};
+pub use model::{
+    ApprovalRequest, ChatLine, DiffView, LineKind, MemoryStatus, SessionStatus, SubagentNode,
+    TuiAction, TuiEvent,
+};
+pub use terminal::{TuiTerminal, install_panic_hook, poll_event};

@@ -76,7 +76,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 http = "1"
 http-body-util = "0.1"
 clap = { version = "4.5", features = ["derive"] }
-ratatui = "0.29"
+ratatui = "0.30"
 crossterm = "0.28"
 unicode-width = "0.2"
 regex = "1.11"

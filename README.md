@@ -18,10 +18,8 @@ Dutch — MVP кодингового агента, который работае
 | M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | выполнена |
 | M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | выполнена |
 | M5 | Сжатие контекста и опциональная векторная память | выполнена |
-| **M6** | Ядро Single Mode и мультиагентный оркестратор | **готова к MR** |
-| M7 | TUI, CLI и сквозная приёмка MVP | не начата |
-
-До вехи M7 бинарник `dutch` является компилируемой заглушкой.
+| M6 | Ядро Single Mode и мультиагентный оркестратор | выполнена |
+| **M7** | TUI, CLI и сквозная приёмка MVP | **готова к MR** |
 
 ## Архитектура
 
@@ -377,6 +375,42 @@ sandbox_profile = "read_only"
   `routing_rationale`;
 - `Orchestrator::run` параллельно исполняет независимые задачи уровня и
   агрегирует результаты.
+
+## TUI и CLI
+
+Бинарник `dutch` собирается из исходников:
+
+```bash
+cargo install --path crates/dutch-cli --locked
+dutch --version
+```
+
+Флаги:
+
+```text
+--runtime <single|orchestrator>   режим исполнения
+--orchestrator                    алиас orchestrator
+--mode <normal|plan|auto>         режим разрешений
+--dangerously-skip-permissions    Skip Permission (только CLI)
+--model <id>                      модель из каталога
+--trust                           доверять текущему проекту
+exec --json "<prompt>"            headless-запуск
+```
+
+TUI построен на ratatui 0.30 + crossterm:
+
+- статусная строка: Runtime, Model, Mode, Context %, Memory;
+- потоковый Markdown/код, инлайн unified diff и approval-оверлей;
+- панель дерева субагентов в режиме Orchestrator;
+- panic-hook восстанавливает raw mode и alternate screen;
+- слэш-команды: `/mode`, `/model`, `/compact`, `/dag`, `/mcp`, `/skills`,
+  `/agents-md`, `/audit`.
+
+`dutch exec --json` возвращает JSON с `runtime`, `mode`, `model`, `text` и
+`events` (single) либо `tasks` и `routing` (orchestrator).
+
+В Normal-режиме headless-вызов write/exec-инструмента завершается ошибкой
+`approval_required`; для CI используйте `--mode auto`.
 
 ## Разработка
 

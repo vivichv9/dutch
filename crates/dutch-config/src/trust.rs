@@ -117,6 +117,54 @@ impl TrustRegistry {
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
     }
+
+    /// Adds a canonical project path to the registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Io`] when the path cannot be canonicalized.
+    pub fn add(&mut self, project_root: &Path) -> Result<bool, ConfigError> {
+        let canonical = fs::canonicalize(project_root).map_err(|source| ConfigError::Io {
+            path: project_root.to_path_buf(),
+            source,
+        })?;
+        if self.paths.contains(&canonical) {
+            return Ok(false);
+        }
+        self.paths.push(canonical);
+        Ok(true)
+    }
+
+    /// Persists the registry as TOML.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Io`] when the file cannot be written and
+    /// [`ConfigError::InvalidValue`] when serialization fails.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        let file = TrustRegistryFile {
+            version: 1,
+            projects: self
+                .paths
+                .iter()
+                .map(|path| TrustedProject { path: path.clone() })
+                .collect(),
+        };
+        let text = toml::to_string_pretty(&file).map_err(|error| ConfigError::InvalidValue {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })?;
+        fs::write(path, text).map_err(|source| ConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
 }
 
 #[cfg(test)]
