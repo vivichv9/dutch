@@ -13,8 +13,8 @@ Dutch — MVP кодингового агента, который работае
 | Веха | Содержание | Статус |
 | :--- | :--- | :--- |
 | M0 | Инфраструктура: workspace, линты, pre-commit, GitLab CI/SAST | выполнена |
-| **M1** | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | **готова к MR** |
-| M2 | LLM Gateway и кастомные HTTP-заголовки | не начата |
+| M1 | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | выполнена |
+| **M2** | LLM Gateway и кастомные HTTP-заголовки | **готова к MR** |
 | M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | не начата |
 | M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | не начата |
 | M5 | Сжатие контекста и опциональная векторная память | не начата |
@@ -186,6 +186,32 @@ triggers:
 
 `SkillLoader::list_descriptors()` возвращает компактный индекс, а
 `SkillLoader::load_full_body(id)` подгружает полное тело только по запросу.
+
+## LLM Gateway
+
+Все запросы к моделям идут через `dutch-gateway`. Кастомные HTTP-заголовки
+сливаются в порядке возрастания приоритета:
+
+```text
+[gateway.headers] → [gateway.providers.<provider>.headers] → [gateway.model_headers."<model>"]
+```
+
+Значения с префиксом `env:` берутся из окружения до отправки запроса;
+отсутствующая переменная — структурная ошибка конфигурации. Имена и значения
+заголовков валидируются через `http::header::HeaderName`/`HeaderValue`
+(защита от CRLF), а заголовки из `redact_headers` маскируются строкой
+`[REDACTED]` в `Debug`/`Display`.
+
+`LlmGatewayClient` реализует:
+
+- SSE-стриминг chat completions и tool calling;
+- экспоненциальный backoff при `429`/`5xx`;
+- `compact()` для `/responses/compact`;
+- `embed()` для `/embeddings`;
+- `ModelCatalog` из `[[gateway.catalog]]`.
+
+Интеграционные тесты используют локальный `MockGatewayServer` на `wiremock`
+и проверяют точные заголовки, стриминг, retry и ошибки без доступа в интернет.
 
 ## Разработка
 

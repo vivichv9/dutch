@@ -124,6 +124,21 @@ dutch-cli       <- единственный bin, связывает осталь
 
 Актуальная схема конфигурации и пример `SKILL.md` — в `README.md`.
 
+### 5.2 Контракты M2
+
+- `HeaderResolver::resolve(provider, model)` объединяет
+  `[gateway.headers]` → `[gateway.providers.<provider>.headers]` →
+  `[gateway.model_headers."<model>"]`; значения `env:VAR` резолвятся до HTTP,
+  а имена/значения валидируются через `http::header::HeaderName`/`HeaderValue`.
+- `ResolvedHeaders` помечает чувствительные заголовки по `redact_headers`
+  (плюс встроенный floor для `Authorization`, `Proxy-Authorization`, `X-Api-Key`)
+  и маскирует их в `Debug`/`Display` строкой `[REDACTED]`.
+- `LlmGatewayClient` использует `reqwest` с `rustls-tls` (без OpenSSL),
+  поддерживает SSE-стриминг, tool calling, retry/backoff на `429`/`5xx`,
+  `compact()`, `embed()` и `ModelCatalog`.
+- Для интеграционных тестов используется `MockGatewayServer` на `wiremock`
+  (`crates/dutch-gateway/tests/common/mod.rs`); тесты не ходят в интернет.
+
 ## 6. Тесты
 
 - Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:
