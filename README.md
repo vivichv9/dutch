@@ -12,8 +12,8 @@ Dutch — MVP кодингового агента, который работае
 
 | Веха | Содержание | Статус |
 | :--- | :--- | :--- |
-| **M0** | Инфраструктура: workspace, линты, pre-commit, GitLab CI/SAST | **готова к MR** |
-| M1 | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | не начата |
+| M0 | Инфраструктура: workspace, линты, pre-commit, GitLab CI/SAST | выполнена |
+| **M1** | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | **готова к MR** |
 | M2 | LLM Gateway и кастомные HTTP-заголовки | не начата |
 | M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | не начата |
 | M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | не начата |
@@ -91,12 +91,18 @@ cargo build --release --locked -p dutch-cli
 Создайте `~/.config/dutch/config.toml`:
 
 ```toml
+agents_md_max_bytes = 32768
+
 [execution]
-mode = "normal"          # normal | plan | auto | skip_permission
+mode = "normal"           # normal | plan | auto | skip_permission
+default_runtime = "single" # single | orchestrator
+model = "gateway/coder-pro"
 
 [gateway]
 base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"
+api_key = "env:OPENAI_API_KEY"
+timeout_secs = 120
+max_retries = 3
 
 [gateway.headers]
 X-Client-Name = "dutch"
@@ -104,17 +110,25 @@ X-Client-Name = "dutch"
 [gateway.model_headers."gpt-4.1"]
 X-Client-Feature = "dutch-mvp"
 
-[memory]
-context_window = 200000
+[[gateway.catalog]]
+id = "gateway/coder-pro"
+provider = "openai"
+context_window = 128000
+tiers = ["coding"]
+cost_class = "medium"
+
+[memory.compaction]
+enabled = true
 trigger_ratio = 0.80
 keep_recent_turns = 4
+strategy = "auto"          # auto | local_summary
 
 [memory.vector]
 enabled = false
 ```
 
-> Схема конфигурации финализируется в вехе M1. Значения выше — рабочий
-> минимальный пример, а не устойчивый публичный контракт.
+Схема конфигурации реализована в `dutch-config`; неизвестные поля отклоняются,
+а семантика проверяется при загрузке.
 
 Экспортируйте ключ:
 
@@ -123,8 +137,55 @@ export OPENAI_API_KEY="sk-..."
 ```
 
 Проектный конфиг кладётся в `.dutch/config.toml`. Он **не может** переопределить
-`execution_mode = "skip_permission"`, `gateway.base_url`, авторизационные
-`gateway.headers` и глобальные deny-хуки.
+`execution_mode = "skip_permission"`, `gateway.base_url`, `gateway.redact_headers`,
+авторизационные `gateway.headers` и глобальные deny-хуки.
+
+### Project Trust
+
+Локальные скиллы, MCP-серверы и хуки загружаются только из доверенных
+каталогов. Реестр хранится в `~/.config/dutch/trusted_projects.toml`:
+
+```toml
+version = 1
+
+[[projects]]
+path = "/absolute/path/to/repo"
+```
+
+Пути канонизируются при загрузке; относительные пути отклоняются. Каталог без
+записи в реестре считается `ProjectTrustState::Untrusted`.
+
+### `AGENTS.md` и скиллы
+
+Инструкции склеиваются в порядке приоритета:
+
+```text
+~/.config/dutch/AGENTS.md  →  <repo>/AGENTS.md  →  .../AGENTS.md  →  <cwd>/AGENTS.md
+```
+
+В каждом каталоге `AGENTS.override.md` перекрывает `AGENTS.md`. Суммарный бюджет
+задается `agents_md_max_bytes` (по умолчанию 32768); при превышении генерируется
+детерминированное предупреждение, а более поздние слои усекаются или пропускаются.
+
+Скиллы лежат в `~/.config/dutch/skills/<name>/SKILL.md` и
+`.dutch/skills/<name>/SKILL.md` (локальные — только в доверенном проекте).
+`SKILL.md` начинается с YAML frontmatter:
+
+```markdown
+---
+name: rust-workspace-migration
+description: Миграция Rust-проекта на Cargo workspace
+triggers:
+  - cargo
+  - workspace
+---
+
+## Шаги
+1. ...
+```
+
+`SkillLoader::list_descriptors()` возвращает компактный индекс, а
+`SkillLoader::load_full_body(id)` подгружает полное тело только по запросу.
 
 ## Разработка
 

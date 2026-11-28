@@ -62,7 +62,7 @@
 
 1. Локальный `.dutch/config.toml` **не может** переопределить:
    `execution_mode = "skip_permission"`, `gateway.base_url`, авторизационные
-   `gateway.headers` и глобальные deny-хуки.
+   `gateway.headers`, `gateway.redact_headers` и глобальные deny-хуки.
 2. В каталоге с `ProjectTrustState::Untrusted` не загружаются локальные скиллы,
    локальные MCP-серверы и локальные хуки.
 3. `apply_patch` проверяет canonical path и отклоняет path traversal и symlink
@@ -102,6 +102,27 @@ dutch-protocol  <- не зависит ни от одного внутренне
 dutch-cli       <- единственный bin, связывает остальные модули
 внутренний граф <- строго ациклический
 ```
+
+### 5.1 Контракты M1
+
+- `dutch-config`:
+  - `ConfigPaths::discover()` находит `~/.config/dutch` и корень проекта;
+  - `ConfigLoader::load()` объединяет global/local TOML, применяет policy и
+    возвращает `LoadedConfig { config, trust, project_root, ... }`;
+  - `TrustRegistry` читает `trusted_projects.toml`, канонизирует пути и
+    проверяет `ProjectTrustState`;
+  - локальный `.dutch/config.toml` не может включить `skip_permission`,
+    переопределить `gateway.base_url`, добавить authorization-заголовки или
+    ослабить глобальные deny-хуки.
+- `dutch-skills`:
+  - `AgentsMdLoader::load(repo_root, cwd)` собирает слои
+    `global → repo → intermediate → cwd` с приоритетом `AGENTS.override.md`
+    и бюджетом `agents_md_max_bytes`;
+  - `SkillLoader::list_descriptors()` возвращает компактный индекс, а
+    `load_full_body(id)` подгружает тело скилла; локальные скиллы доступны
+    только при `ProjectTrustState::Trusted`.
+
+Актуальная схема конфигурации и пример `SKILL.md` — в `README.md`.
 
 ## 6. Тесты
 
