@@ -65,6 +65,10 @@ pub enum ToolError {
         reason: String,
     },
 
+    /// MCP transport or protocol failure.
+    #[error("MCP error: {0}")]
+    Mcp(String),
+
     /// `PostToolUse` hook denied the call.
     #[error("post-tool hook denied the call: {reason} (rule {rule_id})")]
     PostHookDenied {

@@ -10,14 +10,17 @@
 
 mod error;
 mod loader;
+mod mcp;
 mod model;
 mod trust;
 
 pub use error::ConfigError;
 pub use loader::{ConfigLoader, ConfigPaths, DUTCH_PROJECT_DIR, LoadedConfig};
+pub use mcp::{LoadedMcpConfig, McpConfigLoader};
 pub use model::{
     CompactionConfig, CompactionStrategy, Config, CostClass, DEFAULT_AGENTS_MD_MAX_BYTES,
     ExecutionConfig, GatewayConfig, GatewayProtocol, HookDecision, HookRule, HooksConfig,
-    MatcherKind, MemoryConfig, ModelCatalogEntry, ProviderConfig, VectorConfig,
+    MatcherKind, McpConfig, McpConfigFile, McpSandboxProfile, McpServerConfig, McpTransportKind,
+    McpTrustConfig, MemoryConfig, ModelCatalogEntry, ProviderConfig, VectorConfig,
 };
 pub use trust::{ProjectTrustState, TrustRegistry, TrustRegistryFile, TrustedProject};

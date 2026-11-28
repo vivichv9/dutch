@@ -170,6 +170,37 @@ dutch-cli       <- единственный bin, связывает осталь
   `Mutex<File>`) и `RedactionFilter`; метки времени формируются в
   `clock.rs` без внешних зависимостей (вместо unmaintained `chrono`).
 
+### 5.4 Контракты M4
+
+- `dutch-config`:
+  - `McpConfigLoader` загружает `~/.config/dutch/mcp.toml` и
+    `.dutch/mcp.toml`; локальный файл читается только при
+    `ProjectTrustState::Trusted`, не может переопределять `[mcp.trust]` и
+    перекрывать глобальный server id;
+  - `McpConfig.project_servers` хранит id локальных серверов, поэтому
+    `TrustedMcpPolicy` различает `Global` и `Project`;
+  - `McpServerConfig::validate` проверяет полноту объявления по транспорту
+    (stdio → `command`, HTTP/SSE → `url`).
+- `dutch-mcp`:
+  - `McpTransport` — единый трейт (`send`, `notify`, `close`); реализации:
+    `StdioTransport` (sandbox + `env_clear()`), `StreamableHttpTransport`
+    (JSON/SSE-ответ, `Mcp-Session-Id`), `SseTransport` (endpoint event,
+    reconnect);
+  - `McpClient` выполняет `initialize` (protocol `2025-11-25`),
+    `notifications/initialized`, `tools/list` с пагинацией и `tools/call`,
+    применяя `allowed_tools`/`denied_tools`;
+  - `TrustedMcpPolicy` + `McpRegistry` проверяют allowlist id, allowlist
+    HTTP origin, HTTPS для не-localhost, SHA-256 исполняемого файла и
+    `env:`-переменные до запуска процессов;
+  - `McpHub::connect` поднимает серверы, `discover_tools` возвращает
+    `McpToolBinding` с именем `mcp_tool_name` → `mcp__<id>__<tool>`.
+- `dutch-tools`:
+  - `ToolRegistry::register_mcp_tools` регистрирует `McpToolAdapter`;
+  - `Tool::source()` возвращает `ToolSource::Mcp` для адаптера, поэтому
+    `HookContext.tool_source`, `TrustOrigin` и JSONL audit содержат `mcp`;
+  - `annotations.readOnlyHint = true` маппится в `ToolKind::Read`, иначе
+    `ToolKind::Execute` (Plan пропускает только read-only MCP).
+
 ## 6. Тесты
 
 - Основной раннер — `cargo nextest run`. Doctests запускаются отдельно:

@@ -358,6 +358,231 @@ pub enum HookDecision {
     Ask,
 }
 
+/// Root document of an `mcp.toml` file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConfigFile {
+    /// MCP settings under the `[mcp]` table.
+    #[serde(default)]
+    pub mcp: McpConfig,
+}
+
+/// MCP configuration loaded from global and project-local `mcp.toml` files.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConfig {
+    /// Trust policy applied to every configured server.
+    #[serde(default)]
+    pub trust: McpTrustConfig,
+    /// MCP servers keyed by stable id.
+    #[serde(default)]
+    pub servers: BTreeMap<String, McpServerConfig>,
+    /// Server ids that came from the project-local file (filled by the loader).
+    #[serde(skip)]
+    pub project_servers: Vec<String>,
+}
+
+impl McpConfig {
+    /// Validates server declarations and the trust policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidField`] when a server declaration is
+    /// incomplete or inconsistent.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for origin in &self.trust.allowed_http_origins {
+            if origin.trim().is_empty() {
+                return Err(ConfigError::InvalidField {
+                    field: "mcp.trust.allowed_http_origins",
+                    message: "origins must not be empty".to_string(),
+                });
+            }
+        }
+
+        for (id, server) in &self.servers {
+            server.validate(id)?;
+        }
+        Ok(())
+    }
+}
+
+/// Trust policy for MCP servers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpTrustConfig {
+    /// Whether local project MCP servers require an explicit trust record.
+    pub trusted_only: bool,
+    /// HTTP origins allowed for Streamable HTTP and SSE servers.
+    pub allowed_http_origins: Vec<String>,
+    /// Require a SHA-256 digest for project-local stdio servers.
+    pub require_sha256_for_project_stdio: bool,
+    /// Allowlist of server ids; empty means every configured server is allowed.
+    pub allowed_server_ids: Vec<String>,
+}
+
+impl Default for McpTrustConfig {
+    fn default() -> Self {
+        Self {
+            trusted_only: true,
+            allowed_http_origins: Vec::new(),
+            require_sha256_for_project_stdio: true,
+            allowed_server_ids: Vec::new(),
+        }
+    }
+}
+
+/// Transport used by an MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransportKind {
+    /// Local child process speaking JSON-RPC over stdin/stdout.
+    #[default]
+    Stdio,
+    /// Single HTTP endpoint returning JSON or an SSE stream.
+    StreamableHttp,
+    /// Legacy HTTP+SSE transport with a GET event stream and a POST endpoint.
+    Sse,
+}
+
+/// Sandbox profile for a local stdio MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpSandboxProfile {
+    /// Deny all writes (default).
+    #[default]
+    ReadOnly,
+    /// Allow writes inside the workspace.
+    WorkspaceWrite,
+    /// No sandbox wrapping.
+    Unrestricted,
+}
+
+/// One MCP server declaration.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerConfig {
+    /// Transport kind.
+    pub transport: McpTransportKind,
+    /// Executable for stdio servers.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Arguments for stdio servers.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Explicit environment for stdio servers.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Endpoint for HTTP and SSE servers.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// HTTP headers; values may use the `env:VAR` prefix.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Optional SHA-256 digest of the stdio executable.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// Sandbox profile for stdio servers.
+    #[serde(default)]
+    pub sandbox_profile: McpSandboxProfile,
+    /// Tools exposed by the server; empty means all.
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    /// Tools that are never exposed.
+    #[serde(default)]
+    pub denied_tools: Vec<String>,
+}
+
+impl McpServerConfig {
+    /// Validates that the declaration is complete for its transport.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidField`] when a required field is missing or
+    /// a field contradicts the selected transport.
+    pub fn validate(&self, id: &str) -> Result<(), ConfigError> {
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(ConfigError::InvalidField {
+                field: "mcp.servers.<id>",
+                message: format!(
+                    "server id must be non-empty and contain only [A-Za-z0-9_-], got `{id}`"
+                ),
+            });
+        }
+
+        if let Some(sha256) = &self.sha256
+            && (sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(ConfigError::InvalidField {
+                field: "mcp.servers.<id>.sha256",
+                message: format!("server `{id}` has a malformed SHA-256 digest"),
+            });
+        }
+
+        for (name, value) in &self.headers {
+            if name.trim().is_empty() || value.trim().is_empty() {
+                return Err(ConfigError::InvalidField {
+                    field: "mcp.servers.<id>.headers",
+                    message: format!("server `{id}` has an empty header name or value"),
+                });
+            }
+        }
+
+        for tool in self.allowed_tools.iter().chain(self.denied_tools.iter()) {
+            if tool.trim().is_empty() {
+                return Err(ConfigError::InvalidField {
+                    field: "mcp.servers.<id>.tools",
+                    message: format!("server `{id}` has an empty tool name"),
+                });
+            }
+        }
+
+        match self.transport {
+            McpTransportKind::Stdio => {
+                if self.command.as_deref().is_none_or(str::is_empty) {
+                    return Err(ConfigError::InvalidField {
+                        field: "mcp.servers.<id>.command",
+                        message: format!("stdio server `{id}` requires a command"),
+                    });
+                }
+                if self.url.is_some() {
+                    return Err(ConfigError::InvalidField {
+                        field: "mcp.servers.<id>.url",
+                        message: format!("stdio server `{id}` must not declare a url"),
+                    });
+                }
+            }
+            McpTransportKind::StreamableHttp | McpTransportKind::Sse => {
+                let Some(url) = self.url.as_deref() else {
+                    return Err(ConfigError::InvalidField {
+                        field: "mcp.servers.<id>.url",
+                        message: format!("server `{id}` requires a url"),
+                    });
+                };
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    return Err(ConfigError::InvalidField {
+                        field: "mcp.servers.<id>.url",
+                        message: format!("server `{id}` url must use http or https"),
+                    });
+                }
+                if self.command.is_some() || self.sha256.is_some() {
+                    return Err(ConfigError::InvalidField {
+                        field: "mcp.servers.<id>.transport",
+                        message: format!(
+                            "http/sse server `{id}` must not declare command or sha256"
+                        ),
+                    });
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
 /// Default sensitive header names.
 #[must_use]
 pub fn default_redact_headers() -> Vec<String> {

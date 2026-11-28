@@ -15,8 +15,8 @@ Dutch — MVP кодингового агента, который работае
 | M0 | Инфраструктура: workspace, линты, pre-commit, GitLab CI/SAST | выполнена |
 | M1 | Протокол, конфиги, Project Trust, `AGENTS.md`, скиллы | выполнена |
 | M2 | LLM Gateway и кастомные HTTP-заголовки | выполнена |
-| **M3** | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | **готова к MR** |
-| M4 | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | не начата |
+| M3 | Тулы, PreToolUse-хуки, macOS Seatbelt, `PassThroughGuard`, JSONL аудит | выполнена |
+| **M4** | MCP Hub (stdio, Streamable HTTP, SSE) и Trusted Registry | **готова к MR** |
 | M5 | Сжатие контекста и опциональная векторная память | не начата |
 | M6 | Ядро Single Mode и мультиагентный оркестратор | не начата |
 | M7 | TUI, CLI и сквозная приёмка MVP | не начата |
@@ -255,6 +255,52 @@ PermissionPolicy (Normal / Plan / Auto / SkipPermission)
 canonical workspace и запрещает запись в `.git/hooks`, `~/.ssh`,
 `~/.config/dutch` и сеть. На Linux/Windows возвращается
 `SandboxError::UnsupportedPlatform` (Post-MVP: Landlock/seccomp, AppContainer).
+
+## MCP Hub
+
+`dutch-mcp` реализует клиент Model Context Protocol с тремя транспортами:
+
+| Транспорт | Механика | Изоляция |
+| :--- | :--- | :--- |
+| `stdio` | дочерний процесс, JSON-RPC по stdin/stdout | `MacOsSeatbeltSandbox`, очистка окружения, SHA-256 |
+| `streamable_http` | POST на единый endpoint, JSON или SSE-ответ, `Mcp-Session-Id` | allowlist origin, HTTPS для не-localhost |
+| `sse` | GET-поток событий + POST на endpoint, reconnect | allowlist origin, таймауты |
+
+Серверы описываются в `~/.config/dutch/mcp.toml` и `.dutch/mcp.toml`:
+
+```toml
+[mcp.trust]
+trusted_only = true
+allowed_http_origins = ["https://mcp.corp.internal", "http://127.0.0.1:8787"]
+require_sha256_for_project_stdio = true
+allowed_server_ids = ["docs_search", "repo_db_ro"]
+
+[mcp.servers.docs_search]
+transport = "streamable_http"
+url = "https://mcp.corp.internal/mcp"
+headers = { Authorization = "env:DOCS_TOKEN" }
+allowed_tools = ["search_docs"]
+
+[mcp.servers.repo_db_ro]
+transport = "stdio"
+command = "/usr/local/bin/mcp-sqlite"
+args = ["--readonly"]
+sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+sandbox_profile = "read_only"
+```
+
+Правила:
+
+- Локальный `.dutch/mcp.toml` загружается только при
+  `ProjectTrustState::Trusted`; он не может переопределить `[mcp.trust]` или
+  перекрыть глобальный server id.
+- `TrustedMcpPolicy` до запуска процессов проверяет allowlist id, allowlist
+  HTTP origin, обязательный SHA-256 для локальных stdio-серверов и
+  `env:`-переменные.
+- Инструменты регистрируются как `mcp__<server_id>__<tool_name>` и проходят
+  тот же конвейер: policy → PreToolUse → guard → PostToolUse → audit.
+- `annotations.readOnlyHint = true` даёт `ToolKind::Read` (доступен в Plan),
+  иначе `ToolKind::Execute`.
 
 ## Разработка
 
