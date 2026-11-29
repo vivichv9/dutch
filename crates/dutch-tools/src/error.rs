@@ -103,3 +103,36 @@ pub enum ToolError {
     #[error("operation cancelled")]
     Cancelled,
 }
+
+impl ToolError {
+    /// Whether another call with different arguments can address this error.
+    #[must_use]
+    pub fn is_correctable(&self) -> bool {
+        use std::io::ErrorKind::{
+            AlreadyExists, InvalidInput, IsADirectory, NotADirectory, NotFound, PermissionDenied,
+        };
+        match self {
+            Self::Io { source, .. } | Self::Sandbox(SandboxError::Io { source, .. }) => matches!(
+                source.kind(),
+                AlreadyExists
+                    | InvalidInput
+                    | IsADirectory
+                    | NotADirectory
+                    | NotFound
+                    | PermissionDenied
+            ),
+            Self::UnknownTool(_)
+            | Self::InvalidArguments { .. }
+            | Self::Execution(_)
+            | Self::Timeout { .. }
+            | Self::PathOutsideWorkspace { .. }
+            | Self::ProtectedPath { .. }
+            | Self::Sandbox(
+                SandboxError::PathOutsideWorkspace { .. }
+                | SandboxError::ProtectedPath { .. }
+                | SandboxError::ReadOnly { .. },
+            ) => true,
+            _ => false,
+        }
+    }
+}

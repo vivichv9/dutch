@@ -163,7 +163,8 @@ impl TuiApp {
                 Vec::new()
             }
             TuiEvent::Paste(text) => {
-                self.input.push_str(&text);
+                self.input
+                    .push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
                 self.refresh_completions();
                 Vec::new()
             }
@@ -582,7 +583,17 @@ impl TuiApp {
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         let working_height = u16::from(self.working_since.is_some());
-        let max_rows = usize::from(area.height.saturating_sub(7 + working_height));
+        let (input_rows, cursor_col) = input_layout(
+            &self.input,
+            usize::from(area.width.saturating_sub(3)).max(1),
+        );
+        let input_height = u16::try_from(input_rows.len())
+            .unwrap_or(u16::MAX)
+            .min((area.height / 2).max(1));
+        let max_rows = usize::from(
+            area.height
+                .saturating_sub(6 + working_height + input_height),
+        );
         let rows = if self.approval.is_some() {
             0
         } else {
@@ -597,7 +608,7 @@ impl TuiApp {
             Constraint::Min(3),
             Constraint::Length(working_height),
             Constraint::Length(completion_height),
-            Constraint::Length(1),
+            Constraint::Length(input_height),
             Constraint::Length(1),
         ])
         .split(area);
@@ -618,7 +629,7 @@ impl TuiApp {
         if completion_height > 0 {
             self.render_completions(frame, chunks[2]);
         }
-        self.render_input(frame, chunks[3]);
+        self.render_input(frame, chunks[3], &input_rows, cursor_col);
         self.render_status(frame, chunks[4]);
         if self.approval.is_some() {
             self.render_approval(frame);
@@ -715,21 +726,33 @@ impl TuiApp {
         lines
     }
 
-    fn render_input(&self, frame: &mut Frame, area: Rect) {
-        let mut spans = vec![Span::styled("> ", Style::default().fg(Color::Cyan))];
-        if self.input.is_empty() {
-            spans.push(Span::styled(
-                "Type a message or / for commands",
-                Style::default().fg(Color::Gray),
-            ));
-        } else {
-            spans.push(Span::styled(
-                self.input.clone(),
-                Style::default().fg(Color::White),
-            ));
+    fn render_input(&self, frame: &mut Frame, area: Rect, rows: &[String], cursor_col: usize) {
+        if area.is_empty() {
+            return;
         }
+        let first = rows.len().saturating_sub(usize::from(area.height));
+        let lines: Vec<_> = rows[first..]
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let prompt = if first + index == 0 { "> " } else { "  " };
+                let text = if self.input.is_empty() {
+                    Span::styled(
+                        "Type a message or / for commands",
+                        Style::default().fg(Color::Gray),
+                    )
+                } else {
+                    Span::styled(row.as_str(), Style::default().fg(Color::White))
+                };
+                Line::from(vec![
+                    Span::styled(prompt, Style::default().fg(Color::Cyan)),
+                    text,
+                ])
+            })
+            .collect();
+        let cursor_row = lines.len().saturating_sub(1);
         frame.render_widget(
-            Paragraph::new(Line::from(spans))
+            Paragraph::new(lines)
                 .style(Style::default().bg(INPUT_BACKGROUND))
                 .block(
                     Block::default()
@@ -738,6 +761,12 @@ impl TuiApp {
                 ),
             area,
         );
+        if self.approval.is_none() && area.width > 3 {
+            frame.set_cursor_position((
+                area.x + 3 + u16::try_from(cursor_col).unwrap_or(0),
+                area.y + u16::try_from(cursor_row).unwrap_or(0),
+            ));
+        }
     }
 
     fn completion_window(&self, max_rows: usize) -> (usize, &[Completion]) {
@@ -984,4 +1013,30 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
         Constraint::Percentage((100 - percent_x) / 2),
     ])
     .split(vertical[1])[1]
+}
+
+// Use terminal cell widths so wrapping and the cursor agree for wide and combining characters.
+fn input_layout(input: &str, width: usize) -> (Vec<String>, usize) {
+    let mut rows = Vec::new();
+    let mut column = 0;
+    for logical_line in input.split('\n') {
+        let mut row = String::new();
+        column = 0;
+        let line = Line::from(logical_line);
+        for grapheme in line.styled_graphemes(Style::default()) {
+            let cells = Span::raw(grapheme.symbol).width();
+            if column > 0 && column + cells > width {
+                rows.push(std::mem::take(&mut row));
+                column = 0;
+            }
+            row.push_str(grapheme.symbol);
+            column += cells;
+        }
+        rows.push(row);
+    }
+    if column >= width {
+        rows.push(String::new());
+        column = 0;
+    }
+    (rows, column)
 }

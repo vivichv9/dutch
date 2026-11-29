@@ -68,7 +68,13 @@ impl Tool for McpToolAdapter {
             .client
             .call_tool(&self.binding.tool.name, arguments)
             .await
-            .map_err(|error| ToolError::Mcp(error.to_string()))?;
+            .map_err(|error| match error {
+                dutch_mcp::McpError::InvalidToolParams { message } => ToolError::InvalidArguments {
+                    tool: self.binding.qualified_name(),
+                    message,
+                },
+                other => ToolError::Mcp(other.to_string()),
+            })?;
         let content = serde_json::to_value(&result.content).map_err(|error| {
             ToolError::Execution(format!("failed to encode MCP content: {error}"))
         })?;

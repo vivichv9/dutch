@@ -19,7 +19,7 @@ pub struct SubagentLimits {
     /// Maximum nesting depth.
     pub max_recursion_depth: usize,
     /// Maximum model turns per subagent.
-    pub max_turns: usize,
+    pub max_turns: Option<usize>,
     /// Token budget per subagent.
     pub token_budget: Option<usize>,
 }

@@ -29,6 +29,15 @@ pub enum CoreError {
         max_turns: usize,
     },
 
+    /// Repeated tool requests and results indicate a stalled conversation.
+    #[error(
+        "stopped after the same sequence of tool calls and results repeated three times (cycle length: {period} model turns)"
+    )]
+    NoProgress {
+        /// Number of model turns in the repeating sequence.
+        period: usize,
+    },
+
     /// The agent exceeded its token budget.
     #[error("token budget ({token_budget}) exceeded")]
     TokenBudgetExceeded {

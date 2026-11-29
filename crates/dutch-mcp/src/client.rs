@@ -278,6 +278,11 @@ impl McpClient {
             message: error.to_string(),
         })?;
         if let Some(error) = response.error {
+            if request.method == "tools/call" && error.code == -32602 {
+                return Err(McpError::InvalidToolParams {
+                    message: error.message,
+                });
+            }
             return Err(McpError::Protocol {
                 server_id: self.server_id.clone(),
                 message: format!("{} (code {})", error.message, error.code),

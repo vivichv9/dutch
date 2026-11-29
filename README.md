@@ -97,7 +97,7 @@ default_runtime = "single" # single | orchestrator
 model = "gateway/coder-pro"
 max_parallel_subagents = 4
 max_recursion_depth = 2
-max_turns = 32
+# max_turns = 32  # Необязательный предел числа запросов модели за один ход.
 # token_budget = 200000  # Необязательно. По умолчанию расход токенов за сессию не ограничен.
 
 [gateway]
@@ -355,7 +355,10 @@ sandbox_profile = "read_only"
 - `tool_calls` отправляются в `ToolDispatcher` (policy → PreToolUse → guard →
   PostToolUse → audit);
 - `ContextCompactor` срабатывает по `trigger_ratio` и по ручному вызову;
-- лимиты `max_turns` и `token_budget`; отмена через `CancellationToken`.
+- `execution.max_turns` по умолчанию не ограничен. Положительное значение ограничивает число запросов модели на одну задачу;
+- в Auto исправимые ошибки инструмента возвращаются модели. Ошибка транспорта шлюза или MCP завершает ход с указанием причины;
+- защита от цикла завершает ход после трёх последовательных повторов одной и той же последовательности вызовов и результатов (от одного до четырёх запросов модели в цикле);
+- отмена через `CancellationToken`.
 
 `SubagentPool` добавляет:
 

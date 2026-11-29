@@ -353,3 +353,14 @@ fn session_token_budget_is_optional_and_positive() {
         })
     ));
 }
+
+#[test]
+fn max_turns_defaults_to_unlimited_but_accepts_positive_limits() {
+    let config: Config = toml::from_str("[execution]").unwrap();
+    assert_eq!(config.execution.max_turns, None);
+    for limit in [0, 32] {
+        let config: Config = toml::from_str(&format!("[execution]\nmax_turns = {limit}")).unwrap();
+        assert_eq!(config.execution.max_turns, Some(limit));
+        assert_eq!(config.validate().is_ok(), limit > 0);
+    }
+}

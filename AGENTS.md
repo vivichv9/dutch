@@ -231,7 +231,7 @@ dutch-cli       <- единственный bin, связывает осталь
 
 - `dutch-config`:
   - `ExecutionConfig` получил `max_parallel_subagents` (4),
-    `max_recursion_depth` (2), `max_turns` (32), `token_budget` (без ограничения по умолчанию);
+    `max_recursion_depth` (2), `max_turns` (без ограничения по умолчанию), `token_budget` (без ограничения по умолчанию);
   - `Config::validate` требует, чтобы все лимиты были больше нуля.
 - `dutch-core`:
   - `CancellationToken` — иерархическая отмена на `watch`-каналах с прямой

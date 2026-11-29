@@ -162,26 +162,21 @@ impl Config {
         for (field, value) in [
             (
                 "execution.max_parallel_subagents",
-                self.execution.max_parallel_subagents,
+                Some(self.execution.max_parallel_subagents),
             ),
             (
                 "execution.max_recursion_depth",
-                self.execution.max_recursion_depth,
+                Some(self.execution.max_recursion_depth),
             ),
             ("execution.max_turns", self.execution.max_turns),
+            ("execution.token_budget", self.execution.token_budget),
         ] {
-            if value == 0 {
+            if value == Some(0) {
                 return Err(ConfigError::InvalidField {
                     field,
                     message: "must be greater than zero".to_string(),
                 });
             }
-        }
-        if self.execution.token_budget == Some(0) {
-            return Err(ConfigError::InvalidField {
-                field: "execution.token_budget",
-                message: "must be greater than zero".to_string(),
-            });
         }
         Ok(())
     }
@@ -194,7 +189,7 @@ pub const DEFAULT_MAX_PARALLEL_SUBAGENTS: usize = 4;
 pub const DEFAULT_MAX_RECURSION_DEPTH: usize = 2;
 
 /// Default maximum number of model turns per agent.
-pub const DEFAULT_MAX_TURNS: usize = 32;
+pub const DEFAULT_MAX_TURNS: Option<usize> = None;
 
 /// Default token budget per agent, in tokens.
 pub const DEFAULT_TOKEN_BUDGET: Option<usize> = None;
@@ -214,7 +209,7 @@ pub struct ExecutionConfig {
     /// Maximum nesting depth of subagents.
     pub max_recursion_depth: usize,
     /// Maximum number of model turns per agent.
-    pub max_turns: usize,
+    pub max_turns: Option<usize>,
     /// Optional cumulative token limit per agent. Omission means unlimited.
     pub token_budget: Option<usize>,
 }

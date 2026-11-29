@@ -2,6 +2,7 @@
 //! compaction and event emission.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use dutch_gateway::{
@@ -10,7 +11,7 @@ use dutch_gateway::{
 use dutch_memory::estimate_messages_tokens;
 use dutch_memory::{CompactionInput, ContextCompactor};
 use dutch_protocol::{AgentEvent, AgentId, AgentRuntimeKind, CallId, ExecutionMode, SessionId};
-use dutch_tools::{DispatchOutcome, ToolApproval, ToolCallRequest, ToolDispatcher};
+use dutch_tools::{DispatchOutcome, ToolApproval, ToolCallRequest, ToolDispatcher, ToolError};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -41,7 +42,7 @@ pub struct TurnEngineConfig {
     /// Context window of the selected model, in tokens.
     pub context_window_tokens: usize,
     /// Maximum number of model turns.
-    pub max_turns: usize,
+    pub max_turns: Option<usize>,
     /// Token budget for this agent.
     pub token_budget: Option<usize>,
 }
@@ -315,7 +316,15 @@ impl TurnEngine {
 
         self.history.push(ChatMessage::user(user_text.into()));
 
-        for _ in 0..self.config.max_turns {
+        let mut recent = Vec::new();
+        let mut turns = 0usize;
+        loop {
+            if let Some(max_turns) = self.config.max_turns
+                && turns >= max_turns
+            {
+                return Err(CoreError::MaxTurnsExceeded { max_turns });
+            }
+            turns += 1;
             if self.token.is_cancelled() {
                 return Err(CoreError::Cancelled);
             }
@@ -397,13 +406,10 @@ impl TurnEngine {
                 });
             }
 
-            let tool_calls = Self::collect_tool_calls(pending)?;
-            self.dispatch_tool_calls(content, tool_calls).await?;
+            let tool_calls = self.collect_tool_calls(pending)?;
+            let signature = self.dispatch_tool_calls(content, tool_calls).await?;
+            check_progress(&mut recent, signature)?;
         }
-
-        Err(CoreError::MaxTurnsExceeded {
-            max_turns: self.config.max_turns,
-        })
     }
 
     async fn maybe_compact(&mut self) -> Result<(), CoreError> {
@@ -453,6 +459,7 @@ impl TurnEngine {
     }
 
     fn collect_tool_calls(
+        &self,
         pending: BTreeMap<u32, PendingToolCall>,
     ) -> Result<Vec<PendingCall>, CoreError> {
         let mut calls = Vec::with_capacity(pending.len());
@@ -464,20 +471,28 @@ impl TurnEngine {
                     "tool call `{id}` has no function name"
                 )));
             }
-            let arguments = if entry.arguments.trim().is_empty() {
-                json!({})
+            let raw = if entry.arguments.trim().is_empty() {
+                "{}"
             } else {
-                serde_json::from_str(&entry.arguments).map_err(|error| {
-                    CoreError::InvalidToolArguments {
-                        tool: name.clone(),
+                &entry.arguments
+            };
+            let (arguments, parse_error) = match serde_json::from_str(raw) {
+                Ok(value) => (value, None),
+                Err(error) if self.config.mode == ExecutionMode::Auto => {
+                    (Value::String(raw.to_owned()), Some(error.to_string()))
+                }
+                Err(error) => {
+                    return Err(CoreError::InvalidToolArguments {
+                        tool: name,
                         message: error.to_string(),
-                    }
-                })?
+                    });
+                }
             };
             calls.push(PendingCall {
                 id,
                 name,
                 arguments,
+                parse_error,
             });
         }
         Ok(calls)
@@ -487,7 +502,8 @@ impl TurnEngine {
         &mut self,
         content: String,
         calls: Vec<PendingCall>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<u64, CoreError> {
+        let mut signature = DefaultHasher::new();
         let assistant = ChatMessage::Assistant {
             content: (!content.is_empty()).then_some(content),
             tool_calls: calls
@@ -504,72 +520,76 @@ impl TurnEngine {
         };
         self.history.push(assistant);
 
-        for call in calls {
+        let mut calls = calls.into_iter();
+        while let Some(call) = calls.next() {
             if self.token.is_cancelled() {
                 return Err(CoreError::Cancelled);
             }
 
             let call_id = CallId::parse(&call.id).unwrap_or_else(|_| CallId::new());
+            let arguments = call.arguments;
+            call.name.hash(&mut signature);
+            arguments.hash(&mut signature);
             self.emit(AgentEvent::ToolCallStarted {
                 agent_id: self.config.agent_id,
                 call_id: call_id.clone(),
                 tool: call.name.clone(),
-                arguments: call.arguments.clone(),
+                arguments: arguments.clone(),
             });
 
             let request = ToolCallRequest {
                 call_id: call_id.clone(),
                 tool_name: call.name.clone(),
-                arguments: call.arguments.clone(),
+                arguments: arguments.clone(),
                 agent_id: Some(self.config.agent_id),
             };
-            let outcome = tokio::select! {
-                () = self.token.cancelled() => return Err(CoreError::Cancelled),
-                outcome = self.dispatcher.dispatch_with_approval(request, self.approval.as_mut().map(|a| a as &mut dyn ToolApproval)) => outcome?,
+            let outcome = match call.parse_error {
+                None => tokio::select! {
+                    () = self.token.cancelled() => return Err(CoreError::Cancelled),
+                    outcome = self.dispatcher.dispatch_with_approval(request, self.approval.as_mut().map(|a| a as &mut dyn ToolApproval)) => outcome,
+                },
+                Some(message) => Err(ToolError::InvalidArguments {
+                    tool: call.name.clone(),
+                    message,
+                }),
             };
 
-            match outcome {
-                DispatchOutcome::Completed { output } => {
-                    self.emit(AgentEvent::ToolCallFinished {
-                        agent_id: self.config.agent_id,
-                        call_id,
-                        output: output.content.clone(),
-                    });
-                    self.history
-                        .push(ChatMessage::tool(&call.id, output.content.to_string()));
+            let payload = match outcome {
+                Ok(DispatchOutcome::Completed { output }) => output.content,
+                Ok(DispatchOutcome::Denied { reason, rule_id }) => {
+                    json!({ "error": reason, "rule_id": rule_id })
                 }
-                DispatchOutcome::Denied { reason, rule_id } => {
-                    let payload = json!({ "error": reason, "rule_id": rule_id });
-                    self.emit(AgentEvent::ToolCallFinished {
-                        agent_id: self.config.agent_id,
-                        call_id,
-                        output: payload.clone(),
-                    });
-                    self.history
-                        .push(ChatMessage::tool(&call.id, payload.to_string()));
+                Err(error) if self.config.mode == ExecutionMode::Auto && error.is_correctable() => {
+                    json!({ "error": error.to_string() })
                 }
-                DispatchOutcome::NeedsApproval { prompt_warning } => {
-                    self.emit(AgentEvent::ToolCallFinished {
-                        agent_id: self.config.agent_id,
-                        call_id,
-                        output: json!({
-                            "error": "approval_required",
-                            "prompt_warning": prompt_warning,
-                        }),
-                    });
+                Err(error) => {
                     self.history.push(ChatMessage::tool(
                         &call.id,
-                        json!({
-                            "error": "approval_required",
-                            "prompt_warning": prompt_warning,
-                        })
-                        .to_string(),
+                        json!({ "error": error.to_string() }).to_string(),
                     ));
+                    for skipped in calls {
+                        self.history.push(ChatMessage::tool(
+                            skipped.id,
+                            r#"{"error":"skipped because the preceding tool failed"}"#,
+                        ));
+                    }
+                    return Err(error.into());
+                }
+                Ok(DispatchOutcome::NeedsApproval { prompt_warning }) => {
+                    let output =
+                        json!({ "error": "approval_required", "prompt_warning": prompt_warning });
+                    self.history
+                        .push(ChatMessage::tool(&call.id, output.to_string()));
+                    self.emit(AgentEvent::ToolCallFinished {
+                        agent_id: self.config.agent_id,
+                        call_id: call_id.clone(),
+                        output,
+                    });
                     self.emit(AgentEvent::ApprovalRequested {
                         agent_id: self.config.agent_id,
-                        call_id: CallId::parse(&call.id).unwrap_or_else(|_| CallId::new()),
+                        call_id,
                         tool: call.name.clone(),
-                        arguments: call.arguments.clone(),
+                        arguments: arguments.clone(),
                         prompt_warning,
                     });
                     return Err(CoreError::ApprovalRequired {
@@ -577,15 +597,39 @@ impl TurnEngine {
                         call_id: call.id,
                     });
                 }
-            }
+            };
+            payload.hash(&mut signature);
+            self.history
+                .push(ChatMessage::tool(&call.id, payload.to_string()));
+            self.emit(AgentEvent::ToolCallFinished {
+                agent_id: self.config.agent_id,
+                call_id,
+                output: payload,
+            });
             self.tool_calls += 1;
         }
-        Ok(())
+        Ok(signature.finish())
     }
 
     fn emit(&self, event: AgentEvent) {
         let _ = self.events.send(event);
     }
+}
+
+/// Tracks three repetitions of cycles up to four model rounds long.
+fn check_progress(recent: &mut Vec<u64>, signature: u64) -> Result<(), CoreError> {
+    const HISTORY_SIZE: usize = 3 * 4;
+    if recent.len() == HISTORY_SIZE {
+        recent.remove(0);
+    }
+    recent.push(signature);
+    for period in 1..=recent.len() / 3 {
+        let cycles = &recent[recent.len() - 3 * period..];
+        if cycles[..2 * period] == cycles[period..] {
+            return Err(CoreError::NoProgress { period });
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default)]
@@ -599,6 +643,7 @@ struct PendingCall {
     id: String,
     name: String,
     arguments: Value,
+    parse_error: Option<String>,
 }
 
 fn build_protected_prefix(config: &TurnEngineConfig) -> Vec<ChatMessage> {

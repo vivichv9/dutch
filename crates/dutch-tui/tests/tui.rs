@@ -729,3 +729,19 @@ fn wheel_scrolls_transcript_under_pointer_in_both_directions() {
     app.handle_event(wheel(MouseEventKind::ScrollDown, 2));
     assert_eq!(render(&mut app, 60, 15), latest);
 }
+
+#[test]
+fn wrapped_unicode_input_keeps_cursor_and_last_line_visible() {
+    let mut app = TuiApp::new(status(AgentRuntimeKind::Single));
+    let mut terminal = Terminal::new(TestBackend::new(12, 10)).unwrap();
+    app.handle_event(TuiEvent::Paste(
+        "строка\nстрока\nстрока\nстрока\n12345678界é".into(),
+    ));
+    terminal.draw(|f| app.render(f)).unwrap();
+    let cursor = terminal.get_cursor_position().unwrap();
+    assert_eq!((cursor.x, cursor.y), (6, 8));
+    let buf = terminal.backend().buffer();
+    assert_eq!(buf[(3, 8)].symbol(), "界");
+    assert_eq!(buf[(5, 8)].symbol(), "é");
+    assert_eq!(app.input.lines().count(), 5);
+}

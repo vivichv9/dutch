@@ -92,6 +92,13 @@ pub enum McpError {
         tool: String,
     },
 
+    /// A tool call was rejected with JSON-RPC invalid params.
+    #[error("invalid MCP tool parameters: {message}")]
+    InvalidToolParams {
+        /// Server explanation.
+        message: String,
+    },
+
     /// Transport-level failure.
     #[error("MCP transport error for `{server_id}`: {message}")]
     Transport {

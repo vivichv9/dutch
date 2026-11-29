@@ -116,6 +116,12 @@ impl Tool for EchoTool {
         arguments: Value,
         _context: &ToolContext<'_>,
     ) -> Result<ToolOutput, ToolError> {
+        if arguments["simulate_disconnect"] == true {
+            return Err(ToolError::Io {
+                path: "remote".into(),
+                source: std::io::Error::from(std::io::ErrorKind::ConnectionReset),
+            });
+        }
         Ok(ToolOutput {
             content: arguments,
             is_error: false,
@@ -134,7 +140,7 @@ fn engine_config(mode: ExecutionMode) -> TurnEngineConfig {
         agents_md: "Use edition 2024.".to_string(),
         skill_index: "- rust-workspace".to_string(),
         context_window_tokens: 100_000,
-        max_turns: 8,
+        max_turns: Some(8),
         token_budget: dutch_config::DEFAULT_TOKEN_BUDGET,
     }
 }
@@ -813,4 +819,108 @@ async fn switching_model_and_mode_preserves_conversation_and_budget() {
         engine.run("Again.").await,
         Err(CoreError::TokenBudgetExceeded { token_budget: 12 })
     ));
+}
+
+fn tool_round(number: usize, name: &str, argument: usize) -> Vec<ChatStreamEvent> {
+    vec![ChatStreamEvent::ToolCallDelta {
+        index: 0,
+        id: Some(format!("call-{number}")),
+        name: Some(name.into()),
+        arguments: Some(json!({"value":argument}).to_string()),
+    }]
+}
+
+#[tokio::test]
+async fn auto_recovers_from_unknown_tool_and_continues_past_32_calls() {
+    let temp = TempDir::new().unwrap();
+    let mut rounds = vec![tool_round(0, "unknown", 0)];
+    rounds.extend((1..36).map(|i| tool_round(i, "echo", i)));
+    rounds.push(vec![]);
+    let gateway = Arc::new(FakeGateway::new(rounds));
+    let mut config = engine_config(ExecutionMode::Auto);
+    config.max_turns = dutch_config::ExecutionConfig::default().max_turns;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut engine = TurnEngine::new(
+        config,
+        gateway.clone(),
+        dispatcher(&temp, &workspace(&temp)),
+        tx,
+        CancellationToken::new(),
+    );
+    assert_eq!(engine.run("go").await.unwrap().model_calls, 37);
+    let requests = gateway.requests.lock().unwrap();
+    assert!(
+        matches!(requests[1].messages.last(), Some(ChatMessage::Tool {content, ..}) if content.contains("unknown tool"))
+    );
+}
+
+#[tokio::test]
+async fn stops_on_repeated_cycle_or_explicit_limit() {
+    let temp = TempDir::new().unwrap();
+    let tools = dispatcher(&temp, &workspace(&temp));
+    for limit in [None, Some(2)] {
+        let mut config = engine_config(ExecutionMode::Auto);
+        config.max_turns = limit;
+        let gateway = Arc::new(FakeGateway::new(
+            (0..8).map(|i| tool_round(i, "echo", i % 2)).collect(),
+        ));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut engine = TurnEngine::new(
+            config,
+            gateway.clone(),
+            tools.clone(),
+            tx,
+            CancellationToken::new(),
+        );
+        let error = engine.run("go").await.expect_err("stopped");
+        match limit {
+            None => {
+                assert!(matches!(error, CoreError::NoProgress { period: 2 }));
+                assert_eq!(gateway.request_count(), 6);
+            }
+            Some(_) => {
+                assert!(matches!(
+                    error,
+                    CoreError::MaxTurnsExceeded { max_turns: 2 }
+                ));
+                assert_eq!(gateway.request_count(), 2);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn transport_failure_stops_auto_and_completes_pending_tool_history() {
+    let temp = TempDir::new().unwrap();
+    let calls = vec![
+        ChatStreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("broken".into()),
+            name: Some("echo".into()),
+            arguments: Some(r#"{"simulate_disconnect":true}"#.into()),
+        },
+        ChatStreamEvent::ToolCallDelta {
+            index: 1,
+            id: Some("later".into()),
+            name: Some("echo".into()),
+            arguments: Some("{}".into()),
+        },
+    ];
+    let gateway = Arc::new(FakeGateway::new(vec![calls]));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut engine = TurnEngine::new(
+        engine_config(ExecutionMode::Auto),
+        gateway.clone(),
+        dispatcher(&temp, &workspace(&temp)),
+        tx,
+        CancellationToken::new(),
+    );
+    let error = engine.run("go").await.unwrap_err();
+    assert!(
+        matches!(error, CoreError::Tool(ToolError::Io { ref source, .. }) if source.kind() == std::io::ErrorKind::ConnectionReset)
+    );
+    assert_eq!(gateway.request_count(), 1);
+    assert!(
+        matches!(engine.history().last(), Some(ChatMessage::Tool { tool_call_id, content }) if tool_call_id == "later" && content.contains("skipped"))
+    );
 }
